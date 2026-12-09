@@ -1,6 +1,7 @@
 <script lang="ts">
   import { CANVAS_H, CANVAS_W } from '../../shared/protocol';
   import type { Game } from '../lib/game.svelte';
+  import { POWERS } from '../../shared/powerups';
 
   // Everything loud: cursors, splattered wrong guesses, emoji bursts, confetti, banners, hint slams,
   // and the end-of-turn countdown.
@@ -9,7 +10,18 @@
     stage,
     secondsLeft,
     urgent,
-  }: { game: Game; stage: DOMRect | null; secondsLeft: number | null; urgent: boolean } = $props();
+    redacted = false,
+    tiny = false,
+  }: {
+    game: Game;
+    stage: DOMRect | null;
+    secondsLeft: number | null;
+    urgent: boolean;
+    /** Redacted power-up: other people's guesses become black bars */
+    redacted?: boolean;
+    /** Small Text power-up: other people's guesses shrink to ant size */
+    tiny?: boolean;
+  } = $props();
 
   const cursors = $derived(
     Object.values(game.cursors)
@@ -33,29 +45,46 @@
   {/if}
 
   {#each game.floaters as f (f.key)}
+    {@const theirs = f.by !== game.you}
+    {@const hide = redacted && theirs}
     <div
       class="floater a-{f.anim}"
+      class:redact={hide}
       style:left="{f.x * 100}%"
       style:top="{f.y * 100}%"
       style:--r="{f.r}deg"
       style:--c={f.color}
       style:--fx="{f.fx}vw"
       style:--fy="{f.fy}vh"
-      style:font-size="{f.size}rem"
+      style:font-size="{f.size * (tiny && theirs ? 0.16 : 1)}rem"
     >
-      <div class="txt look-{f.look}">
+      <div class="txt look-{hide ? 'redacted' : f.look}">
         {#each [...f.text] as ch, i}
-          <span class="ch" style:--i={i}>{ch === ' ' ? ' ' : ch}</span>
+          <span class="ch" style:--i={i}>{ch === ' ' ? ' ' : hide ? '█' : ch}</span>
         {/each}
       </div>
-      <span class="who pixel">{f.name}</span>
+      <span class="who pixel">{hide ? 'CLASSIFIED' : f.name}</span>
     </div>
   {/each}
 
   {#each game.bursts as b (b.key)}
     {#if b.e}
-      {@const at = pos(b.x, b.y)}
-      <div class="burst" style:left="{at.left}px" style:top="{at.top}px">
+      {@const style = b.style ?? 'pop'}
+      {@const at =
+        style === 'rain'
+          ? pos(0, 0)
+          : style === 'bounce'
+            ? pos(b.x, 0)
+            : style === 'rise' || style === 'stream'
+              ? pos(b.x, CANVAS_H)
+              : pos(b.x, b.y)}
+      <div
+        class="burst s-{style}"
+        style:left="{at.left}px"
+        style:top="{at.top}px"
+        style:--h="{stage?.height ?? 600}px"
+        style:--w="{stage?.width ?? 800}px"
+      >
         {#each b.parts as p, i (i)}
           <span
             class="emo"
@@ -63,7 +92,13 @@
             style:--dy="{p.dy}px"
             style:--rot="{p.r}deg"
             style:--s={p.s}
-            style:animation-delay="{p.d}ms">{b.e}</span
+            style:--sw="{p.sw ?? 0}px"
+            style:--fx={p.fx ?? 0}
+            style:animation-delay="{p.d}ms"
+            >{b.e}{#if i === 0 && b.name && style !== 'pop' && style !== 'rain' && style !== 'zoom'}<small
+                class="emo-who pixel"
+                style:background={b.color}>{b.name}</small
+              >{/if}</span
           >
         {/each}
       </div>
@@ -108,6 +143,25 @@
       <div class="count display" style:--c={COUNT_COLORS[secondsLeft % COUNT_COLORS.length]}>{secondsLeft}</div>
     {/key}
   {/if}
+
+  {#each game.announcements.filter((a) => a.big) as a (a.key)}
+    {@const def = POWERS[a.kind]}
+    <div class="announce" style:--c={def.color}>
+      <div class="a-icon">{def.icon}</div>
+      <div class="a-title display">{a.title}</div>
+      {#if a.line}<div class="a-line display">{a.line}</div>{/if}
+    </div>
+  {/each}
+
+  <div class="feed">
+    {#each game.announcements.filter((a) => !a.big) as a (a.key)}
+      {@const def = POWERS[a.kind]}
+      <div class="feed-item" style:--c={def.color}>
+        <span class="f-icon">{def.icon}</span>
+        <span class="f-text"><b>{a.title}</b>{#if a.line}<br />{a.line}{/if}</span>
+      </div>
+    {/each}
+  </div>
 
   {#each game.banners as b (b.key)}
     <div class="banner" style:--c={b.color}>
@@ -271,6 +325,77 @@
     70% { transform: translate(var(--dx), var(--dy)) scale(1) rotate(var(--rot)); opacity: 1; }
     100% { transform: translate(var(--dx), calc(var(--dy) + 120px)) scale(0.7) rotate(var(--rot)); opacity: 0; }
   }
+  .emo-who {
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    translate: -50% 0;
+    font-size: 0.65rem;
+    color: white;
+    white-space: nowrap;
+    padding: 0.15em 0.5em;
+    border: 2px solid var(--ink);
+    border-radius: 6px;
+    filter: none;
+  }
+
+  /* rise / stream: float up the canvas, swaying side to side (Teams-style reactions) */
+  .s-rise .emo,
+  .s-stream .emo {
+    translate: calc(-50% + var(--dx)) -100%;
+    animation: emo-rise 3s cubic-bezier(0.3, 0.6, 0.5, 1) both;
+  }
+  .s-stream .emo {
+    animation-duration: 2.6s;
+  }
+  @keyframes emo-rise {
+    0% { transform: translate(0, 0) scale(0.2) rotate(0); opacity: 0; }
+    7% { transform: translate(0, calc(var(--h) * -0.05)) scale(1.3) rotate(var(--rot)); opacity: 1; }
+    13% { transform: translate(0, calc(var(--h) * -0.1)) scale(1) rotate(0); }
+    30% { transform: translate(var(--sw), calc(var(--h) * -0.28)) rotate(10deg); }
+    50% { transform: translate(calc(var(--sw) * -1), calc(var(--h) * -0.48)) rotate(-10deg); }
+    70% { transform: translate(var(--sw), calc(var(--h) * -0.68)) rotate(8deg); opacity: 1; }
+    100% { transform: translate(0, calc(var(--h) * -0.92)) scale(0.85) rotate(0); opacity: 0; }
+  }
+
+  /* bounce: drop from the top, bounce on the floor with a squash */
+  .s-bounce .emo {
+    translate: -50% -100%;
+    animation: emo-bounce 2.5s linear both;
+  }
+  @keyframes emo-bounce {
+    0% { transform: translate(0, 0) rotate(0); opacity: 1; animation-timing-function: cubic-bezier(0.5, 0, 1, 1); }
+    28% { transform: translate(calc(var(--dx) * 0.3), var(--h)) scale(1.35, 0.65) rotate(calc(var(--rot) * 0.3)); animation-timing-function: cubic-bezier(0, 0, 0.5, 1); }
+    46% { transform: translate(calc(var(--dx) * 0.55), calc(var(--h) * 0.5)) scale(0.9, 1.1) rotate(calc(var(--rot) * 0.55)); animation-timing-function: cubic-bezier(0.5, 0, 1, 1); }
+    62% { transform: translate(calc(var(--dx) * 0.75), var(--h)) scale(1.25, 0.75) rotate(calc(var(--rot) * 0.75)); animation-timing-function: cubic-bezier(0, 0, 0.5, 1); }
+    72% { transform: translate(calc(var(--dx) * 0.85), calc(var(--h) * 0.8)) scale(1) rotate(calc(var(--rot) * 0.85)); animation-timing-function: cubic-bezier(0.5, 0, 1, 1); }
+    82% { transform: translate(calc(var(--dx) * 0.95), var(--h)) scale(1.15, 0.85) rotate(var(--rot)); opacity: 1; }
+    90% { transform: translate(var(--dx), var(--h)) scale(1) rotate(var(--rot)); opacity: 1; }
+    100% { transform: translate(var(--dx), var(--h)) scale(0) rotate(var(--rot)); opacity: 0; }
+  }
+
+  /* zoom: rush toward the viewer */
+  .s-zoom .emo {
+    animation: emo-zoom 1.5s cubic-bezier(0.3, 0.1, 0.6, 1) both;
+  }
+  @keyframes emo-zoom {
+    0% { transform: scale(0) rotate(-180deg); opacity: 1; }
+    25% { transform: scale(2.2) rotate(var(--rot)); opacity: 1; }
+    45% { transform: scale(1.9) rotate(calc(var(--rot) * -1)); }
+    100% { transform: scale(9) rotate(0); opacity: 0; filter: blur(6px); }
+  }
+
+  /* rain: a shower across the canvas */
+  .s-rain .emo {
+    translate: -50% -100%;
+    animation: emo-rain 1.8s cubic-bezier(0.45, 0, 0.9, 0.6) both;
+  }
+  @keyframes emo-rain {
+    0% { transform: translate(calc(var(--fx) * var(--w)), 0) rotate(0); opacity: 0; }
+    10% { opacity: 1; }
+    85% { opacity: 1; }
+    100% { transform: translate(calc(var(--fx) * var(--w)), calc(var(--h) * 1.05)) rotate(var(--rot)); opacity: 0; }
+  }
   .conf {
     position: absolute;
     left: 0;
@@ -391,6 +516,97 @@
     38%, 50%, 62% { transform: scale(1.05) rotate(4deg); }
     80% { transform: scale(1) rotate(0); opacity: 1; }
     100% { transform: translateY(-42vh) scale(0.12); opacity: 0.4; }
+  }
+
+  /* ---------------------------------------------------------------- power-ups */
+  .look-redacted {
+    background: var(--ink);
+    color: var(--ink);
+    padding: 0 0.15em;
+    border-radius: 0.08em;
+    box-shadow: 0.06em 0.06em 0 #e8253a;
+    letter-spacing: -0.08em;
+  }
+  .announce {
+    position: absolute;
+    left: 50%;
+    top: 30%;
+    translate: -50% -50%;
+    z-index: 7;
+    display: grid;
+    justify-items: center;
+    gap: 0.3rem;
+    padding: 1rem 2.2rem 1.2rem;
+    background: var(--c);
+    border: 6px solid var(--ink);
+    border-radius: 22px;
+    box-shadow: 10px 10px 0 var(--ink);
+    text-align: center;
+    animation: announce 2.6s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  }
+  .a-icon {
+    font-size: 5rem;
+    line-height: 1;
+    animation: spin-icon 0.8s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+  }
+  .a-title {
+    font-size: clamp(2.2rem, 6vw, 4.5rem);
+    line-height: 1;
+    color: var(--paper);
+    -webkit-text-stroke: 3px var(--ink);
+    paint-order: stroke fill;
+    text-shadow: 5px 5px 0 var(--ink);
+    white-space: nowrap;
+  }
+  .a-line {
+    font-size: 1.3rem;
+    background: var(--ink);
+    color: var(--yellow);
+    border-radius: 8px;
+    padding: 0.1em 0.5em;
+    white-space: nowrap;
+  }
+  @keyframes announce {
+    0% { transform: translateY(-60vh) rotate(-14deg); }
+    18% { transform: translateY(0) rotate(4deg); }
+    26% { transform: rotate(-2deg); }
+    34%, 82% { transform: rotate(0); opacity: 1; }
+    100% { transform: scale(0.3) rotate(20deg); opacity: 0; }
+  }
+  @keyframes spin-icon {
+    0% { transform: scale(0) rotate(-360deg); }
+    100% { transform: none; }
+  }
+  .feed {
+    position: absolute;
+    right: 1rem;
+    top: 6.5rem;
+    display: grid;
+    gap: 0.5rem;
+    justify-items: end;
+    z-index: 7;
+  }
+  .feed-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: var(--paper);
+    border: 3px solid var(--ink);
+    border-left: 12px solid var(--c);
+    border-radius: 10px;
+    box-shadow: 4px 4px 0 var(--ink);
+    padding: 0.35rem 0.8rem 0.35rem 0.5rem;
+    font-size: 0.9rem;
+    max-width: 320px;
+    animation: feed 3.2s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  }
+  .f-icon {
+    font-size: 1.6rem;
+  }
+  @keyframes feed {
+    0% { transform: translateX(120%); }
+    12%, 85% { transform: none; opacity: 1; }
+    100% { transform: translateX(30%); opacity: 0; }
   }
 
   /* ---------------------------------------------------------------- banners & toast */

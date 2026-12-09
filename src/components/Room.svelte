@@ -5,8 +5,11 @@
   import { Game } from '../lib/game.svelte';
   import Canvas from './Canvas.svelte';
   import Bumper from './Bumper.svelte';
+  import Winner from './Winner.svelte';
   import Chaos from './Chaos.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
+  import PowerBar from './PowerBar.svelte';
+  import { autocorrect } from '../lib/autocorrect';
   import Players from './Players.svelte';
   import StageOverlay from './StageOverlay.svelte';
   import Toolbar from './Toolbar.svelte';
@@ -15,6 +18,8 @@
 
   // Room is re-created via {#key code} when the code changes.
   const game = untrack(() => new Game(code, name));
+  // Dev-only debug handle (stripped from production builds).
+  if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game;
 
   let tool = $state<Tool>('brush');
   let color = $state('#111111');
@@ -27,7 +32,23 @@
 
   const s = $derived(game.state);
   const drawing = $derived(s?.phase === 'drawing');
-  const canDraw = $derived(drawing && game.isDrawer);
+  // Power-up effects currently hitting us.
+  const fx = $derived(game.activeEffects(now + game.clockOffset));
+  const frozen = $derived(fx.has('freeze'));
+  const showTools = $derived(drawing && game.isDrawer);
+  const canDraw = $derived(showTools && !frozen);
+  const mirrorFx = $derived(fx.has('mirror') ? game.effectOn('mirror', now + game.clockOffset) : null);
+  const mirrorTransform = $derived(
+    mirrorFx ? ['scaleX(-1)', 'scaleY(-1)', 'rotate(180deg)'][mirrorFx.id % 3] : 'none',
+  );
+  let fogX = $state(50);
+  let fogY = $state(50);
+  const acState = { safe: false };
+
+  $effect(() => {
+    document.body.classList.toggle('fx-disco', fx.has('disco'));
+    return () => document.body.classList.remove('fx-disco');
+  });
   const secondsLeft = $derived(s?.endsAt ? Math.max(0, Math.ceil((s.endsAt - (now + game.clockOffset)) / 1000)) : null);
   const iGuessed = $derived(!!game.me?.guessed);
 
@@ -56,7 +77,13 @@
   });
 
   // What to show in the word slot.
-  const shownWord = $derived(game.word && (game.isDrawer || iGuessed) ? game.word : (s?.mask ?? null));
+  const shownWord = $derived.by(() => {
+    if (game.word && (game.isDrawer || iGuessed)) return game.word;
+    const mask = s?.mask;
+    if (!mask) return null;
+    // Merge in letters only we can see (Hint power-up).
+    return [...mask].map((ch, i) => (ch === '_' && game.privateHints[i] ? game.privateHints[i] : ch)).join('');
+  });
   const wordLengths = $derived(
     shownWord
       ? shownWord
@@ -78,6 +105,8 @@
     let queued: [number, number] | null = null;
     const onMove = (e: PointerEvent) => {
       if (!stageRect) return;
+      fogX = ((e.clientX - stageRect.left) / stageRect.width) * 100;
+      fogY = ((e.clientY - stageRect.top) / stageRect.height) * 100;
       queued = [
         ((e.clientX - stageRect.left) / stageRect.width) * CANVAS_W,
         ((e.clientY - stageRect.top) / stageRect.height) * CANVAS_H,
@@ -111,10 +140,10 @@
   }
 </script>
 
-<div class="room" bind:this={roomEl}>
+<div class="room" class:fx-chaos={fx.has('chaos')} bind:this={roomEl}>
   <header>
     <button class="logo display" onclick={onleave} title="Leave room">
-      <span>DOODLE</span><span class="riot">RIOT</span>
+      <span>VIBE-O</span><span class="riot">SAURUS</span>
     </button>
 
     {#if s && s.phase !== 'lobby'}
@@ -135,7 +164,9 @@
                 class="cap"
                 class:blank={ch === '_'}
                 class:hinted={ch !== '_' && !game.isDrawer && !iGuessed}
-                class:fresh={game.freshHints.includes(i)}>{ch === '_' ? '' : ch}</span
+                class:fresh={game.freshHints.includes(i)}
+                class:secret={!!game.privateHints[i] && !game.isDrawer && !iGuessed}
+                title={game.privateHints[i] ? 'Only you can see this one' : undefined}>{ch === '_' ? '' : ch}</span
               >
             {/if}
           {/each}
@@ -163,29 +194,46 @@
   </header>
 
   <aside>
-    <Players {game} />
+    <Players {game} {now} />
+    {#if s && s.phase !== 'lobby' && s.phase !== 'gameover'}
+      <PowerBar {game} />
+    {/if}
     {#if game.status !== 'open'}
       <p class="conn pixel">{game.status === 'connecting' ? 'connecting…' : 'reconnecting…'}</p>
     {/if}
   </aside>
 
   <section class="center">
-    <div class="stage card" bind:this={stageEl}>
-      <Canvas {game} {canDraw} {tool} {color} {size} />
+    <div class="stage card" class:frozen bind:this={stageEl}>
+      <div class="canvas-wrap" style:transform={mirrorTransform}>
+        <Canvas {game} {canDraw} {tool} {color} {size} />
+      </div>
+      {#if fx.has('fog') && drawing}
+        <div class="fog" style:--fx="{fogX}%" style:--fy="{fogY}%"><span class="pixel">🌫️ fogged</span></div>
+      {/if}
       {#if drawing && secondsLeft !== null}
         <div class="timebar" style:width="{(1 - urgency) * 100}%" style:background={clockColor} class:urgent></div>
       {/if}
       {#if s}<StageOverlay {game} />{/if}
     </div>
 
-    <div class="controls">
-      {#if canDraw}
+    <div class="controls" class:frozen>
+      {#if frozen}<div class="ice display">🧊 FROZEN 🧊</div>{/if}
+      {#if showTools}
         <Toolbar bind:tool bind:color bind:size onundo={() => game.send({ t: 'undo' })} onclear={() => game.localClear()} />
       {:else}
         <form class="guess" onsubmit={submit}>
           <input
             class="field"
-            bind:value={guess}
+            value={guess}
+            oninput={(e) => {
+              const el = e.currentTarget;
+              const next = fx.has('autocorrect') ? autocorrect(guess, el.value, acState) : el.value;
+              guess = next;
+              if (el.value !== next) el.value = next;
+            }}
+            disabled={frozen}
+            class:ac={fx.has('autocorrect')}
             maxlength="40"
             autocomplete="off"
             placeholder={iGuessed ? 'Heckle the others…' : drawing ? 'Type your guess & smash enter' : 'Say something chaotic…'}
@@ -204,11 +252,23 @@
 
 {#if s?.phase === 'interlude' && s.interlude}
   {#key `${s.interlude}-${s.round}`}
-    <Bumper kind={s.interlude} round={s.round} rounds={s.settings.rounds} players={s.players} />
+    <Bumper kind={s.interlude} round={s.round} rounds={s.settings.rounds} players={s.players} recap={s.recap} />
   {/key}
 {/if}
 
-<Chaos {game} stage={stageRect} {secondsLeft} {urgent} />
+{#if s?.phase === 'gameover'}
+  <Winner
+    players={s.players}
+    awards={s.awards ?? []}
+    isHost={game.isHost}
+    canRestart={s.players.filter((p) => p.connected).length >= 2}
+    onrestart={() => game.send({ t: 'start' })}
+    onemoji={(e) => game.sendEmoji(e)}
+    onconfetti={(c) => game.confetti(c, 60)}
+  />
+{/if}
+
+<Chaos {game} stage={stageRect} {secondsLeft} {urgent} redacted={fx.has('redacted')} tiny={fx.has('tiny')} />
 
 <style>
   .room {
@@ -366,6 +426,108 @@
   }
   @keyframes flash {
     50% { filter: brightness(1.6); }
+  }
+  .cap.secret {
+    background: var(--green);
+    border-style: dashed;
+    rotate: 6deg;
+  }
+  .canvas-wrap {
+    width: 100%;
+    height: 100%;
+    transition: transform 700ms cubic-bezier(0.2, 1.5, 0.4, 1);
+  }
+  .fog {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: 10px;
+    pointer-events: none;
+    background: radial-gradient(circle at var(--fx) var(--fy), transparent 0 55px, rgba(24, 20, 38, 0.97) 105px);
+    animation: fog-in 600ms ease-out both;
+  }
+  .fog span {
+    position: absolute;
+    left: 12px;
+    bottom: 10px;
+    color: #cfc8e8;
+    font-size: 0.8rem;
+  }
+  @keyframes fog-in {
+    from { opacity: 0; }
+  }
+  .stage.frozen {
+    box-shadow: 8px 8px 0 #5bc0ff, 0 0 0 6px #bfe9ff;
+  }
+  .controls {
+    position: relative;
+  }
+  .ice {
+    position: absolute;
+    inset: -6px;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    font-size: 1.8rem;
+    color: #0b4f7a;
+    background:
+      repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0 12px, rgba(191, 233, 255, 0.55) 12px 24px),
+      rgba(160, 220, 255, 0.6);
+    border: 4px solid #5bc0ff;
+    border-radius: 14px;
+    backdrop-filter: blur(3px);
+    animation: ice-in 300ms cubic-bezier(0.2, 1.6, 0.4, 1) both;
+  }
+  @keyframes ice-in {
+    from { transform: scale(1.4); opacity: 0; }
+  }
+  .guess .field.ac {
+    background: #e6fbff;
+    font-family: 'Comic Sans MS', 'Comic Neue', var(--body);
+  }
+
+  /* Chaos power-up: the UI wanders off and distorts. */
+  .room.fx-chaos aside {
+    animation: drift-a 2.9s ease-in-out infinite alternate;
+  }
+  .room.fx-chaos .controls {
+    animation: drift-b 2.1s ease-in-out infinite alternate;
+  }
+  .room.fx-chaos .word {
+    animation: drift-c 2.5s ease-in-out infinite alternate;
+  }
+  .room.fx-chaos .timer {
+    animation: drift-b 1.7s ease-in-out infinite alternate-reverse;
+  }
+  .room.fx-chaos .controls :global(button) {
+    animation: jiggle 0.45s ease-in-out infinite alternate;
+  }
+  .room.fx-chaos .stage {
+    animation: warp 3.4s ease-in-out infinite alternate;
+  }
+  @keyframes drift-a {
+    0% { transform: none; }
+    40% { transform: translate(40px, 60px) rotate(9deg) skewX(12deg); }
+    100% { transform: translate(-10px, 140px) rotate(-7deg) scale(0.8, 1.15); }
+  }
+  @keyframes drift-b {
+    0% { transform: none; }
+    50% { transform: translate(-70px, -30px) rotate(-6deg) skewY(7deg) scale(1.1, 0.75); }
+    100% { transform: translate(60px, -60px) rotate(5deg) skewX(-14deg); }
+  }
+  @keyframes drift-c {
+    0% { transform: none; }
+    50% { transform: translate(90px, 30px) rotate(12deg) scale(0.7); }
+    100% { transform: translate(-120px, 50px) rotate(-10deg) skewX(20deg); }
+  }
+  @keyframes jiggle {
+    from { rotate: -14deg; scale: 0.9; }
+    to { rotate: 16deg; scale: 1.15; }
+  }
+  @keyframes warp {
+    0% { transform: none; }
+    50% { transform: skew(4deg, -2deg) rotate(-1.5deg); }
+    100% { transform: skew(-3deg, 2deg) scale(0.97, 1.03); }
   }
   .cap.hinted {
     background: var(--pink);

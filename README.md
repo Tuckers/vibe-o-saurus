@@ -1,4 +1,4 @@
-# Doodle Riot
+# Vibe-o-saurus
 
 Chaotic multiplayer draw-and-guess. Svelte 5 front end, one Cloudflare Worker, and one Durable Object per room.
 

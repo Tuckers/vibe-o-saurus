@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { INTERLUDE_MS, type InterludeKind, type PlayerInfo } from '../../shared/protocol';
+  import { INTERLUDE_MS, type InterludeKind, type PlayerInfo, type RoundRecap } from '../../shared/protocol';
 
   // Full-screen TV-style bumpers between rounds. Sits under the chaos layer so cursors and emoji
   // keep flying over it.
@@ -8,7 +8,23 @@
     round,
     rounds,
     players,
-  }: { kind: InterludeKind; round: number; rounds: number; players: PlayerInfo[] } = $props();
+    recap = null,
+  }: { kind: InterludeKind; round: number; rounds: number; players: PlayerInfo[]; recap?: RoundRecap | null } = $props();
+
+  const byId = (id: string | null) => (id ? players.find((p) => p.id === id) : undefined);
+  // Callouts for the round that just ended: who's on top, who scored most, who climbed.
+  const callouts = $derived.by(() => {
+    if (!recap) return [];
+    const out: { icon: string; label: string; p: PlayerInfo; detail: string }[] = [];
+    const lead = byId(recap.leaderId);
+    if (lead) out.push({ icon: '👑', label: 'In the lead', p: lead, detail: `${lead.score} pts` });
+    const mvp = byId(recap.mvpId);
+    if (mvp && recap.mvpPts > 0) out.push({ icon: '🔥', label: `Round ${recap.round} MVP`, p: mvp, detail: `+${recap.mvpPts} this round` });
+    const climb = byId(recap.climberId);
+    if (climb && recap.climbBy > 0)
+      out.push({ icon: '📈', label: 'Biggest climber', p: climb, detail: `up ${recap.climbBy} spot${recap.climbBy === 1 ? '' : 's'}` });
+    return out;
+  });
 
   const dur = $derived(INTERLUDE_MS[kind]);
   const ranked = $derived([...players].filter((p) => p.connected || p.score).sort((a, b) => b.score - a.score));
@@ -53,6 +69,7 @@
         <div class="of pixel">of {rounds}</div>
       </div>
     </div>
+    {@render calloutList()}
     <ol class="standings">
       {#each ranked.slice(0, 3) as p, i (p.id)}
         <li style:--i={i} style:--c={p.color}>
@@ -73,6 +90,7 @@
       {#if leader}
         <div class="target display" style:--c={leader.color}>🎯 everyone get <b>{leader.name}</b></div>
       {/if}
+      {@render calloutList(true)}
     </div>
   {:else}
     <div class="spot a"></div>
@@ -89,7 +107,109 @@
   {/if}
 </div>
 
+{#snippet calloutList(compact = false)}
+  {#if callouts.length}
+    <ul class="callouts" class:compact>
+      {#each callouts as c, i (c.label)}
+        <li style:--c={c.p.color} style:--i={i}>
+          <span class="c-icon">{c.icon}</span>
+          <span class="c-body">
+            <span class="c-label pixel">{c.label}</span>
+            <span class="c-name display">{c.p.name}</span>
+            <span class="c-detail">{c.detail}</span>
+          </span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
 <style>
+  /* ---------------------------------------------------------------- recap callouts */
+  .callouts {
+    position: absolute;
+    right: 4vw;
+    bottom: 6vh;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.8rem;
+    z-index: 4;
+  }
+  .callouts li {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    background: var(--c);
+    color: var(--ink);
+    border: 4px solid var(--ink);
+    border-radius: 14px;
+    box-shadow: 7px 7px 0 var(--ink);
+    padding: 0.4rem 1.1rem 0.45rem 0.6rem;
+    min-width: 15rem;
+    rotate: calc(2deg - var(--i) * 2deg);
+    animation: callout-in 560ms cubic-bezier(0.2, 1.6, 0.4, 1) calc(1.7s + var(--i) * 380ms) both;
+  }
+  .callouts li:first-child .c-icon {
+    animation: crown-wiggle 0.6s ease-in-out 2.4s infinite alternate;
+  }
+  @keyframes callout-in {
+    0% { transform: translateX(70vw) rotate(25deg) scale(0.6); }
+    100% { transform: none; }
+  }
+  @keyframes crown-wiggle {
+    from { rotate: -12deg; scale: 1; }
+    to { rotate: 12deg; scale: 1.15; }
+  }
+  .c-icon {
+    font-size: 2.6rem;
+    line-height: 1;
+    display: inline-block;
+  }
+  .c-body {
+    display: grid;
+    line-height: 1.05;
+  }
+  .c-label {
+    font-size: 0.7rem;
+    background: var(--ink);
+    color: var(--yellow);
+    border-radius: 4px;
+    padding: 0.15em 0.4em;
+    justify-self: start;
+  }
+  .c-name {
+    font-size: 1.9rem;
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    -webkit-text-stroke: 1.5px var(--ink);
+    color: var(--paper);
+    paint-order: stroke fill;
+    text-shadow: 3px 3px 0 var(--ink);
+  }
+  .c-detail {
+    font-weight: 700;
+    font-size: 0.95rem;
+  }
+  .callouts.compact {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.6rem;
+    margin-top: 0.4rem;
+  }
+  .callouts.compact li {
+    min-width: 12rem;
+    padding: 0.25rem 0.8rem 0.3rem 0.5rem;
+    animation-delay: calc(2.6s + var(--i) * 300ms);
+  }
+  .callouts.compact .c-name { font-size: 1.3rem; }
+  .callouts.compact .c-icon { font-size: 1.8rem; }
+
   .bumper {
     position: fixed;
     inset: 0;

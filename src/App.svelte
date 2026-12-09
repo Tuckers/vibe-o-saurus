@@ -13,7 +13,7 @@
   let name = $state(localStorage.getItem('dr-name') ?? '');
   let joined = $state(false);
   const previewBumper = import.meta.env.DEV
-    ? (new URLSearchParams(location.search).get('bumper') as InterludeKind | null)
+    ? (new URLSearchParams(location.search).get('bumper') as InterludeKind | 'winner' | null)
     : null;
 
   $effect(() => {

@@ -6,7 +6,6 @@
   const s = $derived(game.state!);
   const drawer = $derived(game.player(s.drawerId));
   const connected = $derived(s.players.filter((p) => p.connected).length);
-  const podium = $derived([...s.players].sort((a, b) => b.score - a.score).slice(0, 3));
   const turnScores = $derived(
     s.players
       .filter((p) => s.turnPoints[p.id])
@@ -77,26 +76,6 @@
         <li class="none">Nobody got it 💀</li>
       {/each}
     </ul>
-  </div>
-{:else if s.phase === 'gameover'}
-  <div class="overlay dim">
-    <h2 class="display big">GAME OVER</h2>
-    <div class="podium">
-      {#each podium as p, i (p.id)}
-        <div class="step s{i + 1}" style:--c={p.color}>
-          <div class="who display">{p.name}</div>
-          <div class="block display">
-            <span>{['🥇', '🥈', '🥉'][i]}</span>
-            {p.score}
-          </div>
-        </div>
-      {/each}
-    </div>
-    {#if game.isHost}
-      <button class="key green start" disabled={connected < 2} onclick={() => game.send({ t: 'start' })}>Play again</button>
-    {:else}
-      <p class="wait light">Waiting for the host to start another game…</p>
-    {/if}
   </div>
 {/if}
 
@@ -221,44 +200,4 @@
     border-radius: 50%;
     border: 2px solid white;
   }
-  .big {
-    font-size: clamp(2.5rem, 7vw, 5rem);
-    color: var(--pink);
-    -webkit-text-stroke: 3px var(--ink);
-    paint-order: stroke fill;
-    text-shadow: 6px 6px 0 var(--yellow);
-  }
-  .podium {
-    display: flex;
-    align-items: flex-end;
-    gap: 0.6rem;
-  }
-  .step {
-    display: grid;
-    gap: 0.4rem;
-    width: 9rem;
-  }
-  .s1 { order: 2; }
-  .s2 { order: 1; }
-  .s3 { order: 3; }
-  .who {
-    font-size: 1.1rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .block {
-    background: var(--c);
-    color: var(--ink);
-    border: var(--line);
-    border-color: white;
-    border-radius: 10px 10px 0 0;
-    display: grid;
-    place-content: center;
-    font-size: 1.6rem;
-  }
-  .block span { font-size: 2rem; }
-  .s1 .block { height: 10rem; }
-  .s2 .block { height: 7rem; }
-  .s3 .block { height: 5rem; }
 </style>

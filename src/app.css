@@ -130,3 +130,27 @@ input.field:focus {
   0%, 100% { transform: rotate(-2deg); }
   50% { transform: rotate(2deg); }
 }
+
+/* Disco power-up (toggled on <body> for everyone it hits) */
+body.fx-disco #app {
+  animation:
+    disco-hue 1.1s linear infinite,
+    disco-sway 0.9s ease-in-out infinite alternate;
+}
+body.fx-disco {
+  animation: disco-floor 0.45s steps(1) infinite;
+}
+@keyframes disco-hue {
+  from { filter: hue-rotate(0deg) saturate(1.8); }
+  to { filter: hue-rotate(360deg) saturate(1.8); }
+}
+@keyframes disco-sway {
+  from { transform: rotate(-1.2deg) scale(0.99); }
+  to { transform: rotate(1.2deg) scale(1.01); }
+}
+@keyframes disco-floor {
+  0% { background-color: #ffd6ec; }
+  25% { background-color: #d6f5ff; }
+  50% { background-color: #fff3b0; }
+  75% { background-color: #d9ffd6; }
+}

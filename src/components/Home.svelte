@@ -27,11 +27,11 @@
   </div>
 
   <h1 class="display">
-    <span class="k pink">D</span><span class="k yellow">O</span><span class="k green">O</span><span class="k blue">D</span><span
-      class="k orange">L</span
-    ><span class="k purple">E</span>
+    <span class="k pink">V</span><span class="k yellow">I</span><span class="k green">B</span><span class="k blue">E</span><span
+      class="dash">-o-</span
+    >
     <br />
-    <span class="riot">RIOT</span>
+    <span class="riot">SAURUS<span class="dino" aria-hidden="true">🦖</span></span>
   </h1>
   <p class="tag pixel">draw it · guess it · cause chaos</p>
 
@@ -88,8 +88,27 @@
   .k.yellow { background: var(--yellow); }
   .k.green { background: var(--green); }
   .k.blue { background: var(--blue); color: white; }
-  .k.orange { background: var(--orange); }
-  .k.purple { background: var(--purple); color: white; }
+  .dash {
+    display: inline-block;
+    font-size: clamp(1.6rem, 5vw, 3rem);
+    margin-left: 0.2em;
+    background: var(--orange);
+    border: 4px solid var(--ink);
+    border-radius: 999px;
+    padding: 0 0.35em;
+    box-shadow: 0 0.12em 0 var(--ink);
+    transform: rotate(8deg) translateY(-0.2em);
+    vertical-align: middle;
+  }
+  .dino {
+    display: inline-block;
+    -webkit-text-stroke: 0;
+    text-shadow: none;
+    font-size: 0.6em;
+    margin-left: 0.1em;
+    transform: rotate(12deg);
+    animation: wobble 1.6s ease-in-out infinite;
+  }
   .riot {
     display: inline-block;
     margin-top: 0.15em;

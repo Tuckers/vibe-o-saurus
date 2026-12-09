@@ -1,4 +1,5 @@
 import type { ClientMsg, DrawOp, RoomState, ServerMsg } from '../../shared/protocol';
+import { hits, POWERS, type PowerKind } from '../../shared/powerups';
 
 export interface Cursor {
   id: string;
@@ -12,6 +13,7 @@ export const FLOAT_STYLES = ['solid', 'hollow', 'sticker', 'solid', 'shadow'] as
 
 export interface Floater {
   key: number;
+  by: string;
   text: string;
   color: string;
   name: string;
@@ -42,7 +44,26 @@ export interface Burst {
   x: number;
   y: number;
   color?: string;
-  parts: (Particle & { c?: string })[];
+  /** emoji animation style (picked from the shared coords, so every screen plays the same one) */
+  style?: EmojiStyle;
+  /** sender's name, shown on the rising reactions */
+  name?: string;
+  parts: (Particle & { c?: string; sw?: number; fx?: number })[];
+}
+
+export type EmojiStyle = 'rise' | 'stream' | 'bounce' | 'pop' | 'zoom' | 'rain';
+// 'rise' (Teams-style reaction) is weighted to show up most often.
+const EMOJI_STYLES: EmojiStyle[] = ['rise', 'rise', 'stream', 'rise', 'bounce', 'pop', 'stream', 'zoom', 'rain'];
+const EMOJI_TTL: Record<EmojiStyle, number> = { rise: 3200, stream: 3900, bounce: 2700, pop: 1900, zoom: 1700, rain: 2900 };
+
+export interface Announcement {
+  key: number;
+  kind: PowerKind;
+  /** headline, e.g. "MIRROR!" */
+  title: string;
+  /** "Gremlin → Noodle" */
+  line: string;
+  big: boolean; // full slam (used on / given to you) vs. a side toast
 }
 
 export interface HintFlash {
@@ -88,6 +109,9 @@ export class Game {
   hintFlash = $state<HintFlash | null>(null);
   freshHints = $state<number[]>([]); // mask indices just revealed
   shakeKey = $state(0);
+  announcements = $state<Announcement[]>([]);
+  /** Letters revealed only to us by the Hint power-up: mask index → letter. */
+  privateHints = $state<Record<number, string>>({});
   clockOffset = 0;
 
   /** Authoritative op list mirrored from the server (not reactive: the canvas redraws imperatively). */
@@ -162,7 +186,10 @@ export class Game {
       if (fresh.length) this.onHint(fresh, s.mask);
     }
     if (s.phase !== 'choosing' || s.drawerId !== this.you) this.choices = [];
-    if (s.phase !== 'drawing') this.word = null;
+    if (s.phase !== 'drawing') {
+      this.word = null;
+      this.privateHints = {};
+    }
     // Drop cursors for players that left the room.
     for (const id of Object.keys(this.cursors)) {
       if (!s.players.some((p) => p.id === id && p.connected)) delete this.cursors[id];
@@ -230,6 +257,7 @@ export class Game {
           ...this.floaters.slice(-40),
           {
             key,
+            by: msg.id,
             text: msg.text,
             color: p?.color ?? '#111',
             name: p?.name ?? '?',
@@ -265,8 +293,37 @@ export class Game {
         break;
       }
       case 'emoji':
-        this.emojiBurst(msg.e, msg.x, msg.y);
+        this.emojiBurst(msg.e, msg.x, msg.y, msg.id);
         break;
+      case 'power': {
+        const def = POWERS[msg.kind];
+        const by = this.player(msg.by)?.name ?? '???';
+        const mine = msg.by === this.you;
+        const onMe = msg.target === this.you || (msg.target === null && !mine && def.scope === 'all');
+        const victim =
+          def.scope === 'self' ? 'themself' : msg.target === null ? 'EVERYONE' : (this.player(msg.target)?.name ?? '???');
+        this.announce(msg.kind, `${def.name.toUpperCase()}!`, `${mine ? 'You' : by} → ${msg.target === this.you ? 'YOU' : victim}`, onMe || mine);
+        if (onMe) this.shakeKey++;
+        break;
+      }
+      case 'gift': {
+        const def = POWERS[msg.kind];
+        const who = this.player(msg.to)?.name ?? '???';
+        if (msg.to === this.you) {
+          this.announce(msg.kind, msg.reason === 'pity' ? 'PITY CRATE!' : 'PURCHASED!', `You got ${def.icon} ${def.name}`, true);
+          if (msg.reason === 'pity') this.confetti(def.color, 40);
+        } else {
+          this.announce(msg.kind, msg.reason === 'pity' ? `${who} got a pity crate 🎁` : `${who} bought something 👀`, '', false);
+        }
+        break;
+      }
+      case 'privhint': {
+        this.privateHints = { ...this.privateHints, [msg.index]: msg.letter };
+        this.freshHints = [msg.index];
+        this.hintFlash = { key: ++seq, letter: msg.letter };
+        setTimeout(() => (this.freshHints = []), 5000);
+        break;
+      }
       case 'close':
         this.toast = { key: ++seq, text: `"${msg.text}" is SO close!` };
         break;
@@ -277,6 +334,33 @@ export class Game {
     }
   }
 
+  // --- power-ups ---
+  /** Power-ups currently hitting us. */
+  activeEffects(now = this.serverNow()): Set<PowerKind> {
+    const out = new Set<PowerKind>();
+    for (const e of this.state?.effects ?? []) if (hits(e, this.you, now)) out.add(e.kind);
+    return out;
+  }
+
+  /** Effect record (for variants like which way Mirror flips). */
+  effectOn(kind: PowerKind, now = this.serverNow()) {
+    return this.state?.effects.find((e) => e.kind === kind && hits(e, this.you, now)) ?? null;
+  }
+
+  buy(kind: PowerKind) {
+    this.send({ t: 'buy', kind });
+  }
+
+  use(kind: PowerKind, target?: string) {
+    this.send({ t: 'use', kind, target });
+  }
+
+  private announce(kind: PowerKind, title: string, line: string, big: boolean) {
+    const key = ++seq;
+    this.announcements = [...this.announcements.slice(-6), { key, kind, title, line, big }];
+    setTimeout(() => (this.announcements = this.announcements.filter((a) => a.key !== key)), big ? 2600 : 3200);
+  }
+
   // --- chaos effects ---
   private addBurst(b: Omit<Burst, 'key'>, ttl: number) {
     const key = ++seq;
@@ -284,25 +368,57 @@ export class Game {
     setTimeout(() => (this.bursts = this.bursts.filter((x) => x.key !== key)), ttl);
   }
 
-  emojiBurst(e: string, x: number, y: number) {
-    const parts = Array.from({ length: 7 }, (_, i) => ({
-      dx: rand(-160, 160),
-      dy: rand(-260, -60),
-      r: rand(-120, 120),
-      s: i === 0 ? 2.6 : rand(0.8, 1.8),
-      d: i === 0 ? 0 : rand(0, 180),
-    }));
-    parts[0].dx = 0;
-    parts[0].dy = -90;
-    parts[0].r = rand(-20, 20);
-    this.addBurst({ e, x, y, parts }, 1900);
+  emojiBurst(e: string, x: number, y: number, by: string) {
+    const style = EMOJI_STYLES[(x * 7 + y * 13) % EMOJI_STYLES.length];
+    const p = this.player(by);
+    let parts: Burst['parts'];
+    switch (style) {
+      case 'rise': // one big reaction floating up the canvas, swaying like a Teams reaction
+        parts = [{ dx: 0, dy: 0, r: rand(-10, 10), s: 2.4, d: 0, sw: rand(18, 34) * pick([1, -1]) }];
+        break;
+      case 'stream': // a wobbly column of reactions, like someone mashing the button
+        parts = Array.from({ length: 7 }, (_, i) => ({
+          dx: rand(-50, 50),
+          dy: 0,
+          r: rand(-15, 15),
+          s: i === 0 ? 2 : rand(0.9, 1.6),
+          d: i * rand(110, 180),
+          sw: rand(12, 40) * pick([1, -1]),
+        }));
+        break;
+      case 'bounce': // drops in from the top and bounces on the floor
+        parts = [{ dx: rand(-140, 140), dy: 0, r: rand(-200, 200), s: 2.6, d: 0 }];
+        break;
+      case 'zoom': // rushes straight at your face
+        parts = [{ dx: 0, dy: 0, r: rand(-30, 30), s: 2.4, d: 0 }];
+        break;
+      case 'rain': // a shower across the whole canvas
+        parts = Array.from({ length: 14 }, () => ({
+          dx: 0,
+          dy: 0,
+          r: rand(-360, 360),
+          s: rand(0.7, 1.5),
+          d: rand(0, 900),
+          fx: rand(0.03, 0.97),
+        }));
+        break;
+      default: // pop: a burst of copies flying out of one spot
+        parts = Array.from({ length: 7 }, (_, i) => ({
+          dx: i === 0 ? 0 : rand(-160, 160),
+          dy: i === 0 ? -90 : rand(-260, -60),
+          r: i === 0 ? rand(-20, 20) : rand(-120, 120),
+          s: i === 0 ? 2.6 : rand(0.8, 1.8),
+          d: i === 0 ? 0 : rand(0, 180),
+        }));
+    }
+    this.addBurst({ e, x, y, style, parts, name: p?.name, color: p?.color }, EMOJI_TTL[style]);
   }
 
   /** Fling an emoji: it erupts from a random spot over the canvas on everyone's screen. */
   sendEmoji(e: string) {
     const x = Math.round(rand(60, 740));
     const y = Math.round(rand(80, 540));
-    this.emojiBurst(e, x, y);
+    this.emojiBurst(e, x, y, this.you);
     this.send({ t: 'emoji', e, x, y });
   }
 
