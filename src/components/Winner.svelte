@@ -12,6 +12,7 @@
     onrestart,
     onemoji,
     onconfetti,
+    onsay,
   }: {
     players: PlayerInfo[];
     awards: Award[];
@@ -20,7 +21,18 @@
     onrestart?: () => void;
     onemoji?: (e: string) => void;
     onconfetti?: (color: string) => void;
+    /** trash talk / congrats: sent like a wrong guess, so it splatters across everyone's screen */
+    onsay?: (text: string) => void;
   } = $props();
+
+  let say = $state('');
+  function submitSay(e: Event) {
+    e.preventDefault();
+    const text = say.trim();
+    if (!text) return;
+    onsay?.(text);
+    say = '';
+  }
 
   const ranked = $derived([...players].filter((p) => p.connected || p.score).sort((a, b) => b.score - a.score));
   const winner = $derived(ranked[0]);
@@ -123,6 +135,10 @@
   {/if}
 
   <footer>
+    <form class="say" onsubmit={submitSay}>
+      <input class="field" bind:value={say} maxlength="40" autocomplete="off" placeholder="Congrats, roast, cope…" />
+      <button class="key pink">Send</button>
+    </form>
     <div class="reacts">
       {#each REACTS as e}
         <button type="button" class="react" onclick={() => onemoji?.(e)}>{e}</button>
@@ -438,6 +454,13 @@
   }
   .react:hover { transform: scale(1.3) rotate(-8deg); }
   .react:active { transform: scale(0.9); }
+  .say {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .say input {
+    width: min(18rem, 60vw);
+  }
   .again { font-size: 1.3rem; }
   .wait {
     color: var(--yellow);

@@ -211,6 +211,12 @@
       {#if fx.has('fog') && drawing}
         <div class="fog" style:--fx="{fogX}%" style:--fy="{fogY}%"><span class="pixel">🌫️ fogged</span></div>
       {/if}
+      {#if fx.has('tiny') || fx.has('redacted')}
+        <div class="fx-tags pixel">
+          {#if fx.has('tiny')}<span>🔬 small text: guesses shrunk</span>{/if}
+          {#if fx.has('redacted')}<span>⬛ redacted: guesses classified</span>{/if}
+        </div>
+      {/if}
       {#if drawing && secondsLeft !== null}
         <div class="timebar" style:width="{(1 - urgency) * 100}%" style:background={clockColor} class:urgent></div>
       {/if}
@@ -265,6 +271,7 @@
     onrestart={() => game.send({ t: 'start' })}
     onemoji={(e) => game.sendEmoji(e)}
     onconfetti={(c) => game.confetti(c, 60)}
+    onsay={(text) => game.send({ t: 'guess', text })}
   />
 {/if}
 
@@ -452,6 +459,24 @@
     bottom: 10px;
     color: #cfc8e8;
     font-size: 0.8rem;
+  }
+  .fx-tags {
+    position: absolute;
+    right: 10px;
+    bottom: 12px;
+    z-index: 3;
+    display: grid;
+    justify-items: end;
+    gap: 4px;
+    pointer-events: none;
+  }
+  .fx-tags span {
+    background: var(--ink);
+    color: white;
+    font-size: 0.75rem;
+    padding: 0.2em 0.6em;
+    border-radius: 6px;
+    animation: fog-in 300ms ease-out both;
   }
   @keyframes fog-in {
     from { opacity: 0; }

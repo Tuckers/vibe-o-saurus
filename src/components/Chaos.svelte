@@ -56,7 +56,9 @@
       style:--c={f.color}
       style:--fx="{f.fx}vw"
       style:--fy="{f.fy}vh"
-      style:font-size="{f.size * (tiny && theirs ? 0.16 : 1)}rem"
+      class:ant={tiny && theirs}
+      style:font-size="{f.size}rem"
+      style:scale={f.k * (tiny && theirs ? 0.09 : 1)}
     >
       <div class="txt look-{hide ? 'redacted' : f.look}">
         {#each [...f.text] as ch, i}
@@ -132,7 +134,7 @@
   {#if game.hintFlash}
     {#key game.hintFlash.key}
       <div class="hint">
-        <div class="hint-label display">HINT!</div>
+        <div class="hint-label display">{game.hintFlash.secret ? 'SECRET HINT 🤫' : 'HINT!'}</div>
         <div class="hint-cap display">{game.hintFlash.letter}</div>
       </div>
     {/key}
@@ -197,6 +199,14 @@
     animation-delay: 0ms, 4.5s;
     animation-fill-mode: both, forwards;
     animation-timing-function: cubic-bezier(0.2, 1.5, 0.4, 1), ease-in;
+  }
+  /* Small Text: other people's guesses become unreadable specks (with a little ant for flavor). */
+  .floater.ant::after {
+    content: '🐜';
+    position: absolute;
+    right: -0.6em;
+    top: -0.6em;
+    font-size: 4em;
   }
   .a-slam { animation-name: in-slam, out-pop; }
   .a-spin { animation-name: in-spin, out-pop; }
@@ -515,7 +525,7 @@
     32%, 44%, 56% { transform: scale(1.05) rotate(-4deg); }
     38%, 50%, 62% { transform: scale(1.05) rotate(4deg); }
     80% { transform: scale(1) rotate(0); opacity: 1; }
-    100% { transform: translateY(-42vh) scale(0.12); opacity: 0.4; }
+    100% { transform: translateY(-42vh) scale(0.12); opacity: 0; }
   }
 
   /* ---------------------------------------------------------------- power-ups */

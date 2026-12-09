@@ -26,6 +26,14 @@ export interface Floater {
   /** fly-in start offset (vw/vh) */
   fx: number;
   fy: number;
+  /** spam shrink: 1 for someone's first few on-screen guesses, smaller for every one after */
+  k: number;
+}
+
+/** How many of one player's guesses can be on screen at full size before the rest start shrinking. */
+export const SPAM_FREE = 3;
+export function spamScale(onScreen: number) {
+  return onScreen < SPAM_FREE ? 1 : Math.max(0.14, 0.72 ** (onScreen - SPAM_FREE + 1));
 }
 
 export interface Particle {
@@ -69,6 +77,8 @@ export interface Announcement {
 export interface HintFlash {
   key: number;
   letter: string;
+  /** from the Hint power-up: only this player sees it */
+  secret: boolean;
 }
 
 export interface Banner {
@@ -253,8 +263,9 @@ export class Game {
         const key = ++seq;
         const size = Math.max(2.4, 7 - msg.text.length * 0.2) * (0.8 + Math.random() * 0.5);
         const edge = Math.floor(Math.random() * 4);
+        const onScreen = this.floaters.filter((f) => f.by === msg.id).length;
         this.floaters = [
-          ...this.floaters.slice(-40),
+          ...this.floaters.slice(-60),
           {
             key,
             by: msg.id,
@@ -269,6 +280,7 @@ export class Game {
             look: pick(FLOAT_STYLES),
             fx: edge === 0 ? -80 : edge === 1 ? 80 : rand(-40, 40),
             fy: edge === 2 ? -80 : edge === 3 ? 80 : rand(-40, 40),
+            k: spamScale(onScreen),
           },
         ];
         setTimeout(() => (this.floaters = this.floaters.filter((f) => f.key !== key)), 5000);
@@ -320,7 +332,7 @@ export class Game {
       case 'privhint': {
         this.privateHints = { ...this.privateHints, [msg.index]: msg.letter };
         this.freshHints = [msg.index];
-        this.hintFlash = { key: ++seq, letter: msg.letter };
+        this.flashHint(msg.letter, true);
         setTimeout(() => (this.freshHints = []), 5000);
         break;
       }
@@ -438,9 +450,18 @@ export class Game {
   private onHint(indices: number[], mask: string) {
     if (this.isDrawer || this.me?.guessed) return;
     this.freshHints = indices;
-    this.hintFlash = { key: ++seq, letter: mask[indices[0]] };
+    this.flashHint(mask[indices[0]], false);
     setTimeout(() => (this.freshHints = []), 5000);
     this.shakeKey++;
+  }
+
+  /** Big HINT! slam in the middle of the screen; removed once its animation is done. */
+  private flashHint(letter: string, secret: boolean) {
+    const key = ++seq;
+    this.hintFlash = { key, letter, secret };
+    setTimeout(() => {
+      if (this.hintFlash?.key === key) this.hintFlash = null;
+    }, 3400);
   }
 
   // --- local drawing helpers: mirror into ops immediately, then send ---

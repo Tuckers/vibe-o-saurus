@@ -349,7 +349,7 @@ export class Room extends DurableObject {
     this.turnCount = 0;
     this.round = 1;
     this.drawnThisRound.clear();
-    this.usedWords.clear();
+    // usedWords deliberately survives between games in this room, so rematches don't replay words.
     this.showInterlude(this.settings.rounds === 1 ? 'final' : 'start', () => this.nextTurn());
   }
 
@@ -393,6 +393,7 @@ export class Room extends DurableObject {
     this.turnPoints = {};
     for (const p of this.players.values()) p.guessed = false;
     this.choices = pickWords(3, this.usedWords);
+    for (const w of this.choices) this.usedWords.add(w); // offered-but-skipped words count as seen too
     this.endsAt = Date.now() + CHOOSE_MS;
     this.broadcast({ t: 'ops', ops: [] });
     this.send(next.ws, { t: 'choices', words: this.choices });
@@ -514,7 +515,7 @@ export class Room extends DurableObject {
   onGuess(p: Player, text: string) {
     if (!text) return;
     const now = Date.now();
-    if (now - p.lastGuessAt < 250) return; // light flood protection
+    if (now - p.lastGuessAt < 250) return; // light flood protection (spam also shrinks on screen)
     p.lastGuessAt = now;
 
     const canGuess = this.phase === 'drawing' && this.word && p.id !== this.drawerId && !p.guessed;
