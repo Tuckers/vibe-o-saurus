@@ -1,0 +1,358 @@
+import type { ClientMsg, DrawOp, RoomState, ServerMsg } from '../../shared/protocol';
+
+export interface Cursor {
+  id: string;
+  x: number;
+  y: number;
+  seen: number;
+}
+
+export const FLOAT_ANIMS = ['slam', 'spin', 'drop', 'fly', 'jelly', 'zoom'] as const;
+export const FLOAT_STYLES = ['solid', 'hollow', 'sticker', 'solid', 'shadow'] as const;
+
+export interface Floater {
+  key: number;
+  text: string;
+  color: string;
+  name: string;
+  x: number;
+  y: number;
+  r: number;
+  size: number;
+  anim: (typeof FLOAT_ANIMS)[number];
+  look: (typeof FLOAT_STYLES)[number];
+  /** fly-in start offset (vw/vh) */
+  fx: number;
+  fy: number;
+}
+
+export interface Particle {
+  dx: number;
+  dy: number;
+  r: number;
+  s: number;
+  d: number; // delay ms
+}
+
+export interface Burst {
+  key: number;
+  /** emoji, or null for confetti squares */
+  e: string | null;
+  /** canvas-logical coords (emoji) or viewport fraction (confetti) */
+  x: number;
+  y: number;
+  color?: string;
+  parts: (Particle & { c?: string })[];
+}
+
+export interface HintFlash {
+  key: number;
+  letter: string;
+}
+
+export interface Banner {
+  key: number;
+  text: string;
+  sub: string;
+  color: string;
+}
+
+type DrawListener = (msg: ServerMsg) => void;
+
+function playerId(): string {
+  // Per-tab identity (sessionStorage) so you can open several tabs to test, but a reload keeps your score.
+  let id = sessionStorage.getItem('dr-id');
+  if (!id) {
+    id = crypto.randomUUID();
+    sessionStorage.setItem('dr-id', id);
+  }
+  return id;
+}
+
+let seq = 0;
+
+export class Game {
+  code: string;
+  name: string;
+  you = $state<string>('');
+  state = $state<RoomState | null>(null);
+  status = $state<'connecting' | 'open' | 'closed'>('connecting');
+  choices = $state<string[]>([]);
+  word = $state<string | null>(null);
+  cursors = $state<Record<string, Cursor>>({});
+  floaters = $state<Floater[]>([]);
+  banners = $state<Banner[]>([]);
+  toast = $state<{ key: number; text: string } | null>(null);
+  error = $state<string | null>(null);
+  bursts = $state<Burst[]>([]);
+  hintFlash = $state<HintFlash | null>(null);
+  freshHints = $state<number[]>([]); // mask indices just revealed
+  shakeKey = $state(0);
+  clockOffset = 0;
+
+  /** Authoritative op list mirrored from the server (not reactive: the canvas redraws imperatively). */
+  ops: DrawOp[] = [];
+  private currentStroke: Extract<DrawOp, { k: 'stroke' }> | null = null;
+  private drawListeners = new Set<DrawListener>();
+  private ws: WebSocket | null = null;
+  private retry = 0;
+  private dead = false;
+
+  constructor(code: string, name: string) {
+    this.code = code;
+    this.name = name;
+    this.connect();
+  }
+
+  get me() {
+    return this.state?.players.find((p) => p.id === this.you) ?? null;
+  }
+  get isDrawer() {
+    return !!this.state && this.state.drawerId === this.you;
+  }
+  get isHost() {
+    return !!this.me?.isHost;
+  }
+  player(id: string | null | undefined) {
+    return this.state?.players.find((p) => p.id === id) ?? null;
+  }
+  serverNow() {
+    return Date.now() + this.clockOffset;
+  }
+
+  onDraw(fn: DrawListener) {
+    this.drawListeners.add(fn);
+    return () => this.drawListeners.delete(fn);
+  }
+
+  private connect() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/api/room/${this.code}/ws`);
+    this.ws = ws;
+    this.status = 'connecting';
+    ws.onopen = () => {
+      this.retry = 0;
+      this.status = 'open';
+      this.send({ t: 'join', id: playerId(), name: this.name });
+    };
+    ws.onmessage = (ev) => this.handle(JSON.parse(ev.data) as ServerMsg);
+    ws.onclose = () => {
+      this.status = 'closed';
+      if (this.dead) return;
+      const wait = Math.min(5000, 500 * 2 ** this.retry++);
+      setTimeout(() => !this.dead && this.connect(), wait);
+    };
+  }
+
+  destroy() {
+    this.dead = true;
+    this.ws?.close();
+  }
+
+  send(msg: ClientMsg) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  private setState(s: RoomState) {
+    this.clockOffset = s.now - Date.now();
+    const prevMask = this.state?.mask;
+    this.state = s;
+    if (s.phase === 'drawing' && prevMask && s.mask && prevMask.length === s.mask.length) {
+      const fresh = [...s.mask].flatMap((ch, i) => (prevMask[i] === '_' && ch !== '_' ? [i] : []));
+      if (fresh.length) this.onHint(fresh, s.mask);
+    }
+    if (s.phase !== 'choosing' || s.drawerId !== this.you) this.choices = [];
+    if (s.phase !== 'drawing') this.word = null;
+    // Drop cursors for players that left the room.
+    for (const id of Object.keys(this.cursors)) {
+      if (!s.players.some((p) => p.id === id && p.connected)) delete this.cursors[id];
+    }
+  }
+
+  private emit(msg: ServerMsg) {
+    for (const fn of this.drawListeners) fn(msg);
+  }
+
+  private handle(msg: ServerMsg) {
+    switch (msg.t) {
+      case 'welcome':
+        this.you = msg.you;
+        this.ops = msg.ops;
+        this.currentStroke = null;
+        this.setState(msg.state);
+        this.emit({ t: 'ops', ops: msg.ops });
+        break;
+      case 'state':
+        this.setState(msg.state);
+        break;
+      case 'choices':
+        this.choices = msg.words;
+        break;
+      case 'word':
+        this.word = msg.word;
+        break;
+      case 'sb':
+        this.currentStroke = { k: 'stroke', c: msg.c, s: msg.s, e: msg.e, p: [...msg.p] };
+        this.ops.push(this.currentStroke);
+        this.emit(msg);
+        break;
+      case 'sp':
+        this.currentStroke?.p.push(...msg.p);
+        this.emit(msg);
+        break;
+      case 'fill':
+        this.currentStroke = null;
+        this.ops.push({ k: 'fill', c: msg.c, x: msg.x, y: msg.y });
+        this.emit(msg);
+        break;
+      case 'clear':
+        this.currentStroke = null;
+        this.ops.push({ k: 'clear' });
+        this.emit(msg);
+        break;
+      case 'ops':
+        this.currentStroke = null;
+        this.ops = msg.ops;
+        this.emit(msg);
+        break;
+      case 'cur':
+        this.cursors[msg.id] = { id: msg.id, x: msg.x, y: msg.y, seen: Date.now() };
+        break;
+      case 'gone':
+        delete this.cursors[msg.id];
+        break;
+      case 'wrong': {
+        const p = this.player(msg.id);
+        const key = ++seq;
+        const size = Math.max(2.4, 7 - msg.text.length * 0.2) * (0.8 + Math.random() * 0.5);
+        const edge = Math.floor(Math.random() * 4);
+        this.floaters = [
+          ...this.floaters.slice(-40),
+          {
+            key,
+            text: msg.text,
+            color: p?.color ?? '#111',
+            name: p?.name ?? '?',
+            x: msg.x,
+            y: msg.y,
+            r: msg.r,
+            size,
+            anim: pick(FLOAT_ANIMS),
+            look: pick(FLOAT_STYLES),
+            fx: edge === 0 ? -80 : edge === 1 ? 80 : rand(-40, 40),
+            fy: edge === 2 ? -80 : edge === 3 ? 80 : rand(-40, 40),
+          },
+        ];
+        setTimeout(() => (this.floaters = this.floaters.filter((f) => f.key !== key)), 5000);
+        break;
+      }
+      case 'correct': {
+        const p = this.player(msg.id);
+        const key = ++seq;
+        const isMe = msg.id === this.you;
+        this.banners = [
+          ...this.banners,
+          {
+            key,
+            text: isMe ? 'YOU GOT IT!' : `${p?.name ?? '???'} GOT IT!`,
+            sub: `+${msg.points}${msg.order === 1 ? ' · FIRST!' : ''}`,
+            color: p?.color ?? '#1fbf5f',
+          },
+        ];
+        setTimeout(() => (this.banners = this.banners.filter((b) => b.key !== key)), 2200);
+        this.confetti(p?.color ?? '#1fbf5f', isMe ? 70 : 36);
+        this.shakeKey++;
+        break;
+      }
+      case 'emoji':
+        this.emojiBurst(msg.e, msg.x, msg.y);
+        break;
+      case 'close':
+        this.toast = { key: ++seq, text: `"${msg.text}" is SO close!` };
+        break;
+      case 'error':
+        this.error = msg.message;
+        setTimeout(() => (this.error = null), 3000);
+        break;
+    }
+  }
+
+  // --- chaos effects ---
+  private addBurst(b: Omit<Burst, 'key'>, ttl: number) {
+    const key = ++seq;
+    this.bursts = [...this.bursts.slice(-30), { ...b, key }];
+    setTimeout(() => (this.bursts = this.bursts.filter((x) => x.key !== key)), ttl);
+  }
+
+  emojiBurst(e: string, x: number, y: number) {
+    const parts = Array.from({ length: 7 }, (_, i) => ({
+      dx: rand(-160, 160),
+      dy: rand(-260, -60),
+      r: rand(-120, 120),
+      s: i === 0 ? 2.6 : rand(0.8, 1.8),
+      d: i === 0 ? 0 : rand(0, 180),
+    }));
+    parts[0].dx = 0;
+    parts[0].dy = -90;
+    parts[0].r = rand(-20, 20);
+    this.addBurst({ e, x, y, parts }, 1900);
+  }
+
+  /** Fling an emoji: it erupts from a random spot over the canvas on everyone's screen. */
+  sendEmoji(e: string) {
+    const x = Math.round(rand(60, 740));
+    const y = Math.round(rand(80, 540));
+    this.emojiBurst(e, x, y);
+    this.send({ t: 'emoji', e, x, y });
+  }
+
+  confetti(color: string, n: number) {
+    const palette = [color, '#ff4fa3', '#ffc21a', '#1fbf5f', '#2f5bff', '#ff6b1a', '#8a4dff'];
+    const parts = Array.from({ length: n }, () => ({
+      dx: rand(-55, 55), // vw
+      dy: rand(-60, 10), // vh
+      r: rand(-720, 720),
+      s: rand(0.6, 1.6),
+      d: rand(0, 150),
+      c: pick(palette),
+    }));
+    this.addBurst({ e: null, x: 0.5, y: 0.42, parts }, 2200);
+  }
+
+  private onHint(indices: number[], mask: string) {
+    if (this.isDrawer || this.me?.guessed) return;
+    this.freshHints = indices;
+    this.hintFlash = { key: ++seq, letter: mask[indices[0]] };
+    setTimeout(() => (this.freshHints = []), 5000);
+    this.shakeKey++;
+  }
+
+  // --- local drawing helpers: mirror into ops immediately, then send ---
+  localStrokeBegin(c: string, s: number, e: boolean, x: number, y: number) {
+    this.currentStroke = { k: 'stroke', c, s, e, p: [x, y] };
+    this.ops.push(this.currentStroke);
+    this.send({ t: 'sb', c, s, e, p: [x, y] });
+  }
+  localStrokePoints(p: number[]) {
+    this.currentStroke?.p.push(...p);
+    this.send({ t: 'sp', p });
+  }
+  localFill(c: string, x: number, y: number) {
+    this.currentStroke = null;
+    this.ops.push({ k: 'fill', c, x, y });
+    this.send({ t: 'fill', c, x, y });
+  }
+  localClear() {
+    this.currentStroke = null;
+    this.ops.push({ k: 'clear' });
+    this.send({ t: 'clear' });
+  }
+}
+
+function rand(a: number, b: number) {
+  return a + Math.random() * (b - a);
+}
+
+function pick<T>(arr: readonly T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
