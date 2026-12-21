@@ -4,6 +4,10 @@ import type { Effect, PowerKind } from './powerups';
 export const CANVAS_W = 800;
 export const CANVAS_H = 600;
 
+export const MAX_PLAYERS = 32;
+/** No input for this long marks a player idle, which means they can be booted. */
+export const IDLE_MS = 60_000;
+
 export type Phase = 'lobby' | 'interlude' | 'choosing' | 'drawing' | 'reveal' | 'gameover';
 
 /** Full-screen TV-style bumpers shown between rounds. */
@@ -16,6 +20,7 @@ export interface PlayerInfo {
   color: string;
   score: number;
   connected: boolean;
+  idle: boolean; // connected, but no input for IDLE_MS
   guessed: boolean; // guessed correctly this turn
   isHost: boolean;
   inv: PowerKind[]; // power-up inventory
@@ -76,6 +81,8 @@ export type ClientMsg =
   | { t: 'join'; id: string; name: string }
   | { t: 'settings'; settings: Partial<Settings> }
   | { t: 'start' }
+  | { t: 'here' } // "still at the keyboard" ping (any other message counts too)
+  | { t: 'boot'; id: string } // remove an idle or disconnected player
   | { t: 'pick'; index: number }
   | { t: 'sb'; c: string; s: number; e: boolean; p: [number, number] } // stroke begin
   | { t: 'sp'; p: number[] } // stroke points append
@@ -108,4 +115,5 @@ export type ServerMsg =
   | { t: 'power'; kind: PowerKind; by: string; target: string | null } // someone used a power-up
   | { t: 'gift'; kind: PowerKind; to: string; reason: 'pity' | 'buy' }
   | { t: 'privhint'; index: number; letter: string } // Hint power-up: only for you
+  | { t: 'booted' } // you were removed for being idle
   | { t: 'error'; message: string };

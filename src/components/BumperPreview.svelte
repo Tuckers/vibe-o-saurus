@@ -11,7 +11,7 @@
     return () => clearInterval(t);
   });
   const fake = (name: string, color: string, score: number): PlayerInfo => ({
-    id: name, name, color, score, connected: true, guessed: false, isHost: false, inv: [],
+    id: name, name, color, score, connected: true, idle: false, guessed: false, isHost: false, inv: [],
   });
   const recap = { round: 1, leaderId: 'Gremlin', mvpId: 'Noodle', mvpPts: 640, climberId: 'Captain Crayon', climbBy: 2 };
   const players = [fake('Gremlin', '#2f5bff', 1240), fake('Noodle', '#ffc21a', 980), fake('Captain Crayon', '#1fbf5f', 615), fake('Zorp', '#ff4fa3', 120)];

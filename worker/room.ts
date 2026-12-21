@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { INTERLUDE_MS, type ClientMsg, type DrawOp, type InterludeKind, type Phase, type PlayerInfo, type RoomState, type ServerMsg, type Settings, type RoundRecap, type Award } from '../shared/protocol';
+import { IDLE_MS, INTERLUDE_MS, MAX_PLAYERS, type ClientMsg, type DrawOp, type InterludeKind, type Phase, type PlayerInfo, type RoomState, type ServerMsg, type Settings, type RoundRecap, type Award } from '../shared/protocol';
 import { judgeGuess } from '../shared/fuzzy';
 import { KNOWN_WORDS, pickWords } from './words';
 import { EMOJIS } from '../shared/emoji';
@@ -8,10 +8,13 @@ import { MAX_INVENTORY, POWER_KINDS, POWERS, type Effect, type PowerKind } from 
 const PLAYER_COLORS = [
   '#ff4fa3', '#1fbf5f', '#2f5bff', '#ffc21a', '#ff6b1a', '#8a4dff',
   '#00b8d9', '#e8253a', '#7ac70c', '#ff8fd1', '#111111', '#00a37a',
+  '#8b5a2b', '#9aa0a6', '#c9b6ff', '#0b4f7a', '#ffe66b', '#b5179e', '#7fe3c4', '#a83c09',
+  '#5f6b1e', '#9cc9ff', '#6b1230', '#ffb38a', '#4a3aa8', '#d4f25a', '#4d5a66', '#d98cf0',
+  '#1b5e3a', '#d6a419', '#e07a7a', '#3f8f9e',
 ];
 const CHOOSE_MS = 15_000;
 const REVEAL_MS = 5_000;
-const MAX_PLAYERS = 16;
+const IDLE_CHECK_MS = 2_000;
 
 interface Player {
   id: string;
@@ -22,6 +25,8 @@ interface Player {
   guessed: boolean;
   lastGuessAt: number;
   lastEmojiAt: number;
+  lastActiveAt: number;
+  idle: boolean;
   inv: PowerKind[];
   stats: Stats;
 }
@@ -46,7 +51,7 @@ export class Room extends DurableObject {
   sockets = new Map<WebSocket, string>();
 
   phase: Phase = 'lobby';
-  settings: Settings = { rounds: 3, drawTime: 80 };
+  settings: Settings = { rounds: 3, drawTime: 45 };
   round = 0;
   drawerId: string | null = null;
   drawnThisRound = new Set<string>();
@@ -68,6 +73,8 @@ export class Room extends DurableObject {
   /** Letters revealed to one player by their Hint power-up, per turn. */
   privateRevealed = new Map<string, Set<number>>();
   timers: ReturnType<typeof setTimeout>[] = [];
+  /** Runs only while someone is connected. */
+  idleTimer: ReturnType<typeof setInterval> | null = null;
   /** Scores when the current round started, for the round recap. */
   roundStartScores = new Map<string, number>();
   recap: RoundRecap | null = null;
@@ -138,6 +145,7 @@ export class Room extends DurableObject {
           color: p.color,
           score: p.score,
           connected: !!p.ws,
+          idle: !!p.ws && p.idle,
           guessed: p.guessed,
           isHost: p.id === this.hostId,
           inv: [...p.inv],
@@ -169,6 +177,7 @@ export class Room extends DurableObject {
     const id = this.sockets.get(ws);
     const p = id ? this.players.get(id) : undefined;
     if (!p) return;
+    this.markActive(p);
     const isDrawer = p.id === this.drawerId && this.phase === 'drawing';
 
     switch (msg.t) {
@@ -186,6 +195,8 @@ export class Room extends DurableObject {
         if (p.id !== this.hostId || (this.phase !== 'lobby' && this.phase !== 'gameover')) return;
         if (this.connected().length < 2) return this.send(ws, { t: 'error', message: 'Need at least 2 players' });
         return this.startGame();
+      case 'boot':
+        return this.onBoot(p, String(msg.id));
       case 'pick':
         if (p.id !== this.drawerId || this.phase !== 'choosing') return;
         return this.startDrawing(this.choices[clamp(msg.index | 0, 0, this.choices.length - 1)]);
@@ -238,12 +249,17 @@ export class Room extends DurableObject {
     let p = this.players.get(id);
     if (!p) {
       if (this.players.size >= MAX_PLAYERS) {
+        // Someone who already left shouldn't keep a newcomer out.
+        const ghost = this.order.find((x) => !this.players.get(x)?.ws);
+        if (ghost) this.removePlayer(ghost);
+      }
+      if (this.players.size >= MAX_PLAYERS) {
         this.send(ws, { t: 'error', message: 'Room is full' });
         return ws.close(1000, 'full');
       }
       const used = new Set([...this.players.values()].map((x) => x.color));
       const color = PLAYER_COLORS.find((c) => !used.has(c)) ?? PLAYER_COLORS[this.players.size % PLAYER_COLORS.length];
-      p = { id, name, color, score: 0, ws: null, guessed: false, lastGuessAt: 0, lastEmojiAt: 0, inv: [], stats: freshStats() };
+      p = { id, name, color, score: 0, ws: null, guessed: false, lastGuessAt: 0, lastEmojiAt: 0, lastActiveAt: 0, idle: false, inv: [], stats: freshStats() };
       this.players.set(id, p);
       this.order.push(id);
     }
@@ -258,6 +274,9 @@ export class Room extends DurableObject {
     }
     p.ws = ws;
     p.name = name;
+    p.lastActiveAt = Date.now();
+    p.idle = false;
+    this.idleTimer ??= setInterval(() => this.checkIdle(), IDLE_CHECK_MS);
     this.sockets.set(ws, id);
     if (!this.hostId || !this.players.get(this.hostId)?.ws) this.hostId = id;
 
@@ -283,14 +302,23 @@ export class Room extends DurableObject {
     p.ws = null;
     this.broadcast({ t: 'gone', id });
 
-    if (this.phase === 'lobby') {
-      this.players.delete(id);
-      this.order = this.order.filter((x) => x !== id);
-    }
+    if (this.phase === 'lobby') this.removePlayer(id);
+    this.afterLeave(id);
+  }
+
+  removePlayer(id: string) {
+    this.players.delete(id);
+    this.order = this.order.filter((x) => x !== id);
+  }
+
+  /** Someone disconnected or was booted: hand over the host role and keep the game moving. */
+  afterLeave(id: string) {
     if (this.hostId === id) this.hostId = this.connected()[0]?.id ?? null;
 
     const live = this.connected();
     if (!live.length) {
+      if (this.idleTimer) clearInterval(this.idleTimer);
+      this.idleTimer = null;
       this.clearTimers();
       this.resetToLobby();
       return;
@@ -305,6 +333,48 @@ export class Room extends DurableObject {
       this.maybeEndEarly();
     }
     this.pushState();
+  }
+
+  // ---------------------------------------------------------------- idle players
+
+  markActive(p: Player) {
+    p.lastActiveAt = Date.now();
+    if (!p.idle) return;
+    p.idle = false;
+    this.pushState();
+  }
+
+  checkIdle() {
+    const cutoff = Date.now() - IDLE_MS;
+    const fresh = this.connected().filter((p) => !p.idle && p.lastActiveAt < cutoff);
+    if (!fresh.length) return;
+    for (const p of fresh) p.idle = true;
+    this.pushState();
+  }
+
+  /** The host can boot idle or disconnected players. If the host is the idle one, anybody can boot them. */
+  onBoot(by: Player, targetId: string) {
+    const target = this.players.get(targetId);
+    if (!target || target.id === by.id) return;
+    if (by.id !== this.hostId && target.id !== this.hostId) return;
+    if (target.ws && !target.idle) {
+      return this.send(by.ws, { t: 'error', message: `${target.name} is back!` });
+    }
+    const ws = target.ws;
+    target.ws = null;
+    this.removePlayer(target.id);
+    this.privateRevealed.delete(target.id);
+    if (ws) {
+      this.sockets.delete(ws);
+      this.send(ws, { t: 'booted' });
+      try {
+        ws.close(1000, 'booted');
+      } catch {
+        /* ignore */
+      }
+      this.broadcast({ t: 'gone', id: target.id });
+    }
+    this.afterLeave(target.id);
   }
 
   // ---------------------------------------------------------------- game flow
@@ -328,10 +398,7 @@ export class Room extends DurableObject {
     for (const p of this.players.values()) p.guessed = false;
     // Forget anyone who isn't here any more.
     for (const id of [...this.order]) {
-      if (!this.players.get(id)?.ws) {
-        this.players.delete(id);
-        this.order = this.order.filter((x) => x !== id);
-      }
+      if (!this.players.get(id)?.ws) this.removePlayer(id);
     }
   }
 

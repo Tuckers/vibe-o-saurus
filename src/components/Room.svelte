@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { CANVAS_H, CANVAS_W } from '../../shared/protocol';
+  import { CANVAS_H, CANVAS_W, IDLE_MS } from '../../shared/protocol';
   import type { Tool } from '../lib/draw';
   import { Game } from '../lib/game.svelte';
   import Canvas from './Canvas.svelte';
@@ -29,6 +29,10 @@
   let roomEl: HTMLDivElement;
   let stageRect = $state<DOMRect | null>(null);
   let now = $state(Date.now());
+
+  // Our own idle clock, so we can nag before the server gives up on us.
+  let lastInput = $state(Date.now());
+  const dozing = $derived(now - lastInput > IDLE_MS - 15_000);
 
   const s = $derived(game.state);
   const drawing = $derived(s?.phase === 'drawing');
@@ -114,7 +118,9 @@
     };
     const tick = setInterval(() => {
       now = Date.now();
-      if (queued && now - last >= 50) {
+      // Every cursor goes to every player, so send half as often in big rooms.
+      const gap = (game.state?.players.length ?? 0) > 16 ? 100 : 50;
+      if (queued && now - last >= gap) {
         game.send({ t: 'cur', x: queued[0], y: queued[1] });
         queued = null;
         last = now;
@@ -122,10 +128,22 @@
     }, 50);
     window.addEventListener('pointermove', onMove);
 
+    // Typing and tapping don't move the cursor, so tell the server we're still here.
+    let lastPing = 0;
+    const onInput = () => {
+      lastInput = Date.now();
+      if (lastInput - lastPing < 5000 && !game.me?.idle) return;
+      lastPing = lastInput;
+      game.send({ t: 'here' });
+    };
+    const inputs = ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const;
+    for (const ev of inputs) window.addEventListener(ev, onInput, { passive: true });
+
     return () => {
       ro.disconnect();
       window.removeEventListener('resize', measure);
       window.removeEventListener('pointermove', onMove);
+      for (const ev of inputs) window.removeEventListener(ev, onInput);
       clearInterval(tick);
       game.destroy();
     };
@@ -194,7 +212,7 @@
   </header>
 
   <aside>
-    <Players {game} {now} />
+    <div class="list"><Players {game} {now} /></div>
     {#if s && s.phase !== 'lobby' && s.phase !== 'gameover'}
       <PowerBar {game} />
     {/if}
@@ -254,6 +272,20 @@
 
 {#if game.error}
   <div class="err card display">{game.error}</div>
+{/if}
+
+{#if game.booted}
+  <div class="booted">
+    <div class="card">
+      <div class="zzz">💤</div>
+      <h2 class="display">You got booted</h2>
+      <p>You were inactive for a while. You can jump back in, but your score starts over.</p>
+      <button class="key green" onclick={() => game.rejoin()}>Rejoin</button>
+      <button class="key" onclick={onleave}>Leave</button>
+    </div>
+  </div>
+{:else if dozing && s && s.phase !== 'gameover'}
+  <div class="still card display">💤 Still there? Move or tap to stay in</div>
 {/if}
 
 {#if s?.phase === 'interlude' && s.interlude}
@@ -578,6 +610,17 @@
     min-width: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  aside > :global(*) {
+    flex: none;
+  }
+  /* Long player lists scroll on their own, so the power-ups stay in reach. */
+  aside > .list {
+    flex: 0 1 auto;
+    min-height: 160px;
+    overflow: hidden auto;
     padding: 4px 8px 8px 2px;
   }
   .conn {
@@ -633,7 +676,40 @@
     background: var(--orange);
     z-index: 60;
   }
+  .still {
+    position: fixed;
+    bottom: 1.2rem;
+    left: 50%;
+    translate: -50% 0;
+    padding: 0.6em 1.2em;
+    background: var(--yellow);
+    z-index: 80;
+    pointer-events: none;
+  }
+  .booted {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: grid;
+    place-items: center;
+    background: rgba(17, 17, 17, 0.75);
+  }
+  .booted .card {
+    width: min(420px, 90vw);
+    padding: 1.5rem;
+    text-align: center;
+  }
+  .booted .zzz {
+    font-size: 4rem;
+  }
+  .booted h2 {
+    margin: 0;
+  }
   @media (max-width: 800px) {
+    aside > .list {
+      flex: none;
+      overflow: visible;
+    }
     .room {
       grid-template-columns: 1fr;
       grid-template-rows: auto auto 1fr;

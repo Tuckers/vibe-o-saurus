@@ -115,6 +115,8 @@ export class Game {
   banners = $state<Banner[]>([]);
   toast = $state<{ key: number; text: string } | null>(null);
   error = $state<string | null>(null);
+  /** Removed from the room for being idle. */
+  booted = $state(false);
   bursts = $state<Burst[]>([]);
   hintFlash = $state<HintFlash | null>(null);
   freshHints = $state<number[]>([]); // mask indices just revealed
@@ -176,6 +178,13 @@ export class Game {
       const wait = Math.min(5000, 500 * 2 ** this.retry++);
       setTimeout(() => !this.dead && this.connect(), wait);
     };
+  }
+
+  /** Come back after being booted. */
+  rejoin() {
+    this.booted = false;
+    this.dead = false;
+    this.connect();
   }
 
   destroy() {
@@ -338,6 +347,10 @@ export class Game {
       }
       case 'close':
         this.toast = { key: ++seq, text: `"${msg.text}" is SO close!` };
+        break;
+      case 'booted':
+        this.dead = true; // don't auto-reconnect
+        this.booted = true;
         break;
       case 'error':
         this.error = msg.message;

@@ -69,7 +69,7 @@
   <div class="overlay dim">
     <div class="pixel label light">the word was</div>
     <div class="answer display">{s.lastWord}</div>
-    <ul class="turn">
+    <ul class="turn" class:many={turnScores.length > 8}>
       {#each turnScores as p (p.id)}
         <li><span class="dot" style:background={p.color}></span>{p.name}<b>+{s.turnPoints[p.id]}</b></li>
       {:else}
@@ -184,6 +184,11 @@
     gap: 0.35rem;
     font-weight: 700;
     font-size: 1.1rem;
+  }
+  .turn.many {
+    grid-template-columns: repeat(3, auto);
+    gap: 0.2rem 1.2rem;
+    font-size: 0.85rem;
   }
   .turn li {
     display: flex;
