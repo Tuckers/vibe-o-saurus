@@ -230,6 +230,9 @@
     justify-content: center;
     gap: 0.6rem;
     margin-top: 0.4rem;
+    max-height: 45vh;
+    overflow-y: auto;
+    padding: 4px 4px 8px;
   }
   .victim {
     display: grid;

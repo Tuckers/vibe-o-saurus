@@ -10,6 +10,8 @@ Chaotic multiplayer draw-and-guess. Svelte 5 front end, one Cloudflare Worker, a
 - **Spelling is lenient**: case, spaces and punctuation are ignored, plurals are OK, and 1–3 typos are forgiven depending on word length. A guess that is itself a *different* dictionary word (e.g. "horse" for "house") must be exact. Near misses get a private "SO close!" nudge.
 - **Wrong guesses** get splattered across everyone's screen in huge letters.
 - **Correct guesses** are never shown. The guesser gets 100–500 points by speed (plus a first-guess bonus), and the drawer earns 30% of each.
+- Up to 32 players per room. A turn ends early only once every connected guesser has it right; otherwise it runs until the timer is up.
+- **Inactive players**: after 60s without any input a player is marked 💤. The host can boot them (anyone can boot an inactive host), so they stop holding up the turn. Booted players can rejoin with a fresh score.
 - Everyone's cursor is live on everyone's screen. Positions are mapped relative to the canvas, so they line up on any screen size.
 
 ## Develop

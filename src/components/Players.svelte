@@ -1,5 +1,6 @@
 <script lang="ts">
   import { flip } from 'svelte/animate';
+  import type { PlayerInfo } from '../../shared/protocol';
   import type { Game } from '../lib/game.svelte';
   import { hits, POWERS, type PowerKind } from '../../shared/powerups';
 
@@ -19,10 +20,12 @@
   const ranked = $derived(
     [...(game.state?.players ?? [])].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)),
   );
+  // Hosts can boot anyone idle or gone; an idle host can be booted by anyone.
+  const canBoot = (p: PlayerInfo) => p.id !== game.you && (p.idle || !p.connected) && (game.isHost || p.isHost);
   const inGame = $derived(game.state?.phase !== 'lobby');
 </script>
 
-<ul class="players">
+<ul class="players" class:compact={ranked.length > 10}>
   {#each ranked as p, i (p.id)}
     <li
       animate:flip={{ duration: 300 }}
@@ -30,6 +33,7 @@
       class:guessed={p.guessed}
       class:drawer={p.id === game.state?.drawerId}
       class:away={!p.connected}
+      class:idle={p.idle}
       class:hit={hitBy[p.id]?.some((k) => POWERS[k].scope !== 'self')}
     >
       {#if inGame}<span class="rank pixel">#{i + 1}</span>{/if}
@@ -40,6 +44,10 @@
       </span>
       {#if p.id === game.state?.drawerId && inGame}<span class="icon" title="Drawing">✏️</span>{/if}
       {#if p.guessed}<span class="icon" title="Got it">✅</span>{/if}
+      {#if p.idle}<span class="icon" title="Inactive">💤</span>{/if}
+      {#if canBoot(p)}
+        <button class="boot pixel" title="Remove {p.name} from the room" onclick={() => game.send({ t: 'boot', id: p.id })}>boot</button>
+      {/if}
       {#if inGame}<span class="score display">{p.score}</span>{/if}
       {#if hitBy[p.id]?.length || (inGame && p.inv.length)}
         <div class="fx">
@@ -119,8 +127,32 @@
     opacity: 0.7;
     margin-left: auto;
   }
-  li.away {
+  li.away > :not(.boot),
+  li.idle > :not(.boot) {
     opacity: 0.45;
+  }
+  li.away,
+  li.idle {
+    background: #ece9e0;
+  }
+  .boot {
+    font-size: 0.65rem;
+    padding: 0.2em 0.5em;
+    background: var(--orange);
+    border: 2px solid var(--ink);
+    border-radius: 6px;
+    box-shadow: 0 2px 0 var(--ink);
+  }
+  .boot:active {
+    transform: translateY(2px);
+    box-shadow: none;
+  }
+  .players.compact {
+    gap: 0.35rem;
+  }
+  .compact li {
+    padding: 0.2rem 0.55rem;
+    font-size: 0.85rem;
   }
   .rank {
     font-size: 0.7rem;
