@@ -14,10 +14,19 @@
   const cleanName = $derived(nameInput.trim().slice(0, 16));
   const cleanCode = $derived(codeInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''));
 
+  function createRoom() {
+    if (!cleanName) return;
+    onenter(newCode(), cleanName);
+  }
+
   function join(e: Event) {
     e.preventDefault();
     if (!cleanName) return;
-    onenter(cleanCode.length >= 3 ? cleanCode : newCode(), cleanName);
+    if (code) {
+      onenter(code, cleanName);
+    } else if (cleanCode.length >= 3) {
+      onenter(cleanCode, cleanName);
+    }
   }
 </script>
 
@@ -38,18 +47,29 @@
   <form class="card" onsubmit={join}>
     <label>
       <span class="pixel">your name</span>
-      <input class="field" bind:value={nameInput} maxlength="16" placeholder="Picasso Jr." />
+      <input
+        class="field"
+        bind:value={nameInput}
+        maxlength="16"
+        placeholder="Picasso Jr."
+        onkeydown={(e) => {
+          if (e.key === 'Enter' && !code && !cleanCode) {
+            e.preventDefault();
+            createRoom();
+          }
+        }}
+      />
     </label>
 
     {#if code}
       <p class="joining">Joining room <b class="pixel">{code}</b></p>
       <button class="key green big" disabled={!cleanName}>Jump in →</button>
     {:else}
-      <button class="key pink big" disabled={!cleanName} onclick={() => (codeInput = '')}>New room</button>
+      <button class="key pink big" type="button" disabled={!cleanName} onclick={createRoom}>New room</button>
       <div class="or pixel">— or join one —</div>
       <div class="row">
         <input class="field code" bind:value={codeInput} maxlength="12" placeholder="CODE" />
-        <button class="key yellow" disabled={!cleanName || cleanCode.length < 3}>Join</button>
+        <button class="key yellow" type="submit" disabled={!cleanName || cleanCode.length < 3}>Join</button>
       </div>
     {/if}
   </form>
