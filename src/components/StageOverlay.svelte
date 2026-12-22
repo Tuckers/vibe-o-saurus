@@ -130,13 +130,19 @@
     gap: 0.25rem;
   }
   select {
+    -webkit-appearance: none;
+    appearance: none;
     font: inherit;
     font-weight: 700;
+    color: var(--ink);
     border: var(--line);
     border-radius: 10px;
-    padding: 0.4em 0.6em;
-    background: white;
+    padding: 0.4em 2.1em 0.4em 0.75em;
+    background: white
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1.5 1.5L6 6L10.5 1.5' stroke='%23111111' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      no-repeat right 0.65em center;
     box-shadow: var(--shadow-sm);
+    cursor: pointer;
   }
   .start {
     font-size: 1.4rem;
