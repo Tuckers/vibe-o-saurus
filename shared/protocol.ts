@@ -25,6 +25,7 @@ export interface PlayerInfo {
   idle: boolean; // connected, but no input for IDLE_MS
   guessed: boolean; // guessed correctly this turn
   isHost: boolean;
+  kid: boolean; // kid mode: short, easy words and bonus power-ups
   inv: PowerKind[]; // power-up inventory
 }
 
@@ -80,7 +81,7 @@ export type DrawOp =
 
 // ---------- client -> server ----------
 export type ClientMsg =
-  | { t: 'join'; id: string; name: string }
+  | { t: 'join'; id: string; name: string; kid: boolean }
   | { t: 'settings'; settings: Partial<Settings> }
   | { t: 'start' }
   | { t: 'here' } // "still at the keyboard" ping (any other message counts too)
@@ -115,7 +116,7 @@ export type ServerMsg =
   | { t: 'close'; text: string } // private "so close!" nudge
   | { t: 'emoji'; id: string; e: string; x: number; y: number }
   | { t: 'power'; kind: PowerKind; by: string; target: string | null } // someone used a power-up
-  | { t: 'gift'; kind: PowerKind; to: string; reason: 'pity' | 'buy' }
+  | { t: 'gift'; kind: PowerKind; to: string; reason: 'pity' | 'buy' | 'kid' }
   | { t: 'privhint'; index: number; letter: string } // Hint power-up: only for you
   | { t: 'booted' } // you were removed for being idle
   | { t: 'error'; message: string };

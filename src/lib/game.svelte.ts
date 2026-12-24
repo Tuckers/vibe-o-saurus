@@ -106,6 +106,8 @@ let seq = 0;
 export class Game {
   code: string;
   name: string;
+  /** Kid mode, chosen when joining. */
+  kid: boolean;
   you = $state<string>('');
   state = $state<RoomState | null>(null);
   status = $state<'connecting' | 'open' | 'closed'>('connecting');
@@ -135,9 +137,10 @@ export class Game {
   private retry = 0;
   private dead = false;
 
-  constructor(code: string, name: string) {
+  constructor(code: string, name: string, kid: boolean) {
     this.code = code;
     this.name = name;
+    this.kid = kid;
     this.connect();
   }
 
@@ -170,7 +173,7 @@ export class Game {
     ws.onopen = () => {
       this.retry = 0;
       this.status = 'open';
-      this.send({ t: 'join', id: playerId(), name: this.name });
+      this.send({ t: 'join', id: playerId(), name: this.name, kid: this.kid });
     };
     ws.onmessage = (ev) => this.handle(JSON.parse(ev.data) as ServerMsg);
     ws.onclose = () => {
@@ -350,10 +353,11 @@ export class Game {
         const who = this.player(msg.to)?.name ?? '???';
         if (msg.to === this.you) {
           sfx.play('gift');
-          this.announce(msg.kind, msg.reason === 'pity' ? 'PITY CRATE!' : 'PURCHASED!', `You got ${def.icon} ${def.name}`, true);
-          if (msg.reason === 'pity') this.confetti(def.color, 40);
+          this.announce(msg.kind, { pity: 'PITY CRATE!', buy: 'PURCHASED!', kid: 'KID BONUS!' }[msg.reason], `You got ${def.icon} ${def.name}`, true);
+          if (msg.reason !== 'buy') this.confetti(def.color, 40);
         } else {
-          this.announce(msg.kind, msg.reason === 'pity' ? `${who} got a pity crate 🎁` : `${who} bought something 👀`, '', false);
+          const what = { pity: 'got a pity crate 🎁', buy: 'bought something 👀', kid: 'got a kid bonus 🧸' }[msg.reason];
+          this.announce(msg.kind, `${who} ${what}`, '', false);
         }
         break;
       }

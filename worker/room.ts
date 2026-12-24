@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CHOOSE_MS, IDLE_MS, INTERLUDE_MS, MAX_PLAYERS, type ClientMsg, type DrawOp, type InterludeKind, type Phase, type PlayerInfo, type RoomState, type ServerMsg, type Settings, type RoundRecap, type Award } from '../shared/protocol';
 import { judgeGuess } from '../shared/fuzzy';
-import { KNOWN_WORDS, pickWords } from './words';
+import { KID_POOL, KNOWN_WORDS, pickWords, WORD_POOL } from './words';
 import { EMOJIS } from '../shared/emoji';
 import { MAX_INVENTORY, POWER_KINDS, POWERS, type Effect, type PowerKind } from '../shared/powerups';
 
@@ -26,6 +26,7 @@ interface Player {
   lastEmojiAt: number;
   lastActiveAt: number;
   idle: boolean;
+  kid: boolean;
   inv: PowerKind[];
   stats: Stats;
 }
@@ -147,6 +148,7 @@ export class Room extends DurableObject {
           idle: !!p.ws && p.idle,
           guessed: p.guessed,
           isHost: p.id === this.hostId,
+          kid: p.kid,
           inv: [...p.inv],
         };
       }),
@@ -172,7 +174,7 @@ export class Room extends DurableObject {
   // ---------------------------------------------------------------- connection lifecycle
 
   onMessage(ws: WebSocket, msg: ClientMsg) {
-    if (msg.t === 'join') return this.onJoin(ws, msg.id, msg.name);
+    if (msg.t === 'join') return this.onJoin(ws, msg.id, msg.name, msg.kid === true);
     const id = this.sockets.get(ws);
     const p = id ? this.players.get(id) : undefined;
     if (!p) return;
@@ -242,7 +244,7 @@ export class Room extends DurableObject {
     }
   }
 
-  onJoin(ws: WebSocket, rawId: string, rawName: string) {
+  onJoin(ws: WebSocket, rawId: string, rawName: string, kid: boolean) {
     const id = String(rawId).slice(0, 64);
     const name = String(rawName).replace(/\s+/g, ' ').trim().slice(0, 16) || 'Anon';
     let p = this.players.get(id);
@@ -258,7 +260,7 @@ export class Room extends DurableObject {
       }
       const used = new Set([...this.players.values()].map((x) => x.color));
       const color = PLAYER_COLORS.find((c) => !used.has(c)) ?? PLAYER_COLORS[this.players.size % PLAYER_COLORS.length];
-      p = { id, name, color, score: 0, ws: null, guessed: false, lastGuessAt: 0, lastEmojiAt: 0, lastActiveAt: 0, idle: false, inv: [], stats: freshStats() };
+      p = { id, name, color, score: 0, ws: null, guessed: false, lastGuessAt: 0, lastEmojiAt: 0, lastActiveAt: 0, idle: false, kid, inv: [], stats: freshStats() };
       this.players.set(id, p);
       this.order.push(id);
     }
@@ -273,6 +275,7 @@ export class Room extends DurableObject {
     }
     p.ws = ws;
     p.name = name;
+    p.kid = kid;
     p.lastActiveAt = Date.now();
     p.idle = false;
     this.idleTimer ??= setInterval(() => this.checkIdle(), IDLE_CHECK_MS);
@@ -450,6 +453,7 @@ export class Room extends DurableObject {
       this.drawnThisRound.clear();
       return this.showInterlude(this.round === this.settings.rounds ? 'final' : 'round', () => this.nextTurn());
     }
+    const roundStart = !this.drawnThisRound.size;
     this.drawnThisRound.add(next.id);
     this.drawerId = next.id;
     this.phase = 'choosing';
@@ -458,12 +462,13 @@ export class Room extends DurableObject {
     this.currentStroke = null;
     this.turnPoints = {};
     for (const p of this.players.values()) p.guessed = false;
-    this.choices = pickWords(3, this.usedWords);
+    this.choices = pickWords(3, this.usedWords, next.kid ? KID_POOL : WORD_POOL);
     for (const w of this.choices) this.usedWords.add(w); // offered-but-skipped words count as seen too
     this.endsAt = Date.now() + CHOOSE_MS;
     this.broadcast({ t: 'ops', ops: [] });
     this.send(next.ws, { t: 'choices', words: this.choices });
     this.later(CHOOSE_MS, () => this.startDrawing(this.choices[Math.floor(Math.random() * 3)]));
+    if (roundStart) for (const p of this.connected()) this.kidBonus(p);
     if (++this.turnCount > 1) this.pityCrate();
     this.pushState();
   }
@@ -479,10 +484,18 @@ export class Room extends DurableObject {
     const low = Math.min(...behind.map((p) => p.score));
     const pool = behind.filter((p) => p.score === low && p.inv.length < MAX_INVENTORY);
     if (!pool.length) return;
-    const lucky = pool[Math.floor(Math.random() * pool.length)];
+    this.giveRandom(pool[Math.floor(Math.random() * pool.length)], 'pity');
+  }
+
+  /** Kid mode players get a free power-up when a round starts and after they finish drawing. */
+  kidBonus(p: Player) {
+    if (p.kid && p.ws && p.inv.length < MAX_INVENTORY) this.giveRandom(p, 'kid');
+  }
+
+  giveRandom(p: Player, reason: 'pity' | 'kid') {
     const kind = POWER_KINDS[Math.floor(Math.random() * POWER_KINDS.length)];
-    lucky.inv.push(kind);
-    this.broadcast({ t: 'gift', kind, to: lucky.id, reason: 'pity' });
+    p.inv.push(kind);
+    this.broadcast({ t: 'gift', kind, to: p.id, reason });
   }
 
   onBuy(p: Player, kind: PowerKind) {
@@ -638,6 +651,8 @@ export class Room extends DurableObject {
 
   endTurn() {
     this.clearTimers();
+    const drawer = this.players.get(this.drawerId ?? '');
+    if (drawer && this.phase === 'drawing') this.kidBonus(drawer);
     this.lastWord = this.word ?? this.choices[0] ?? null;
     this.word = null;
     this.phase = 'reveal';

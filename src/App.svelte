@@ -12,6 +12,7 @@
 
   let code = $state(codeFromPath());
   let name = $state(localStorage.getItem('dr-name') ?? '');
+  let kid = $state(localStorage.getItem('dr-kid') === '1');
   let joined = $state(false);
   const previewBumper = import.meta.env.DEV
     ? (new URLSearchParams(location.search).get('bumper') as InterludeKind | 'winner' | null)
@@ -29,8 +30,10 @@
     return () => window.removeEventListener('popstate', onPop);
   });
 
-  function enter(roomCode: string, playerName: string) {
+  function enter(roomCode: string, playerName: string, kidMode: boolean) {
     name = playerName;
+    kid = kidMode;
+    localStorage.setItem('dr-kid', kidMode ? '1' : '0');
     localStorage.setItem('dr-name', playerName);
     if (roomCode !== code) history.pushState(null, '', `/${roomCode}`);
     code = roomCode;
@@ -48,8 +51,8 @@
   <BumperPreview kind={previewBumper} />
 {:else if joined && code}
   {#key code}
-    <Room {code} {name} onleave={leave} />
+    <Room {code} {name} {kid} onleave={leave} />
   {/key}
 {:else}
-  <Home {code} {name} onenter={enter} />
+  <Home {code} {name} {kid} onenter={enter} />
 {/if}
