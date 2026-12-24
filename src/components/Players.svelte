@@ -41,6 +41,7 @@
       <span class="name">
         {p.name}{#if p.id === game.you}<em> (you)</em>{/if}
         {#if p.isHost}<span class="badge pixel">host</span>{/if}
+        {#if p.kid}<span title="Kid mode">🧸</span>{/if}
       </span>
       {#if p.id === game.state?.drawerId && inGame}<span class="icon" title="Drawing">✏️</span>{/if}
       {#if p.guessed}<span class="icon" title="Got it">✅</span>{/if}

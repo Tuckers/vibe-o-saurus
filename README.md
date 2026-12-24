@@ -12,6 +12,7 @@ Chaotic multiplayer draw-and-guess. Svelte 5 front end, one Cloudflare Worker, a
 - **Correct guesses** are never shown. The guesser gets 100–500 points by speed (plus a first-guess bonus), and the drawer earns 30% of each.
 - Up to 32 players per room. A turn ends early only once every connected guesser has it right; otherwise it runs until the timer is up.
 - **Inactive players**: after 60s without any input a player is marked 💤. The host can boot them (anyone can boot an inactive host), so they stop holding up the turn. Booted players can rejoin with a fresh score.
+- **Kid mode**: a switch on the name screen, chosen before joining and fixed during play. They pick from short, easy words (5 letters or fewer) when they draw, and get a free power-up when each round starts and another after they finish drawing. The setting is remembered on the device, and a 🧸 shows next to their name.
 - **Talk to guess**: tap 🎤 and say your guesses. Each one is sent when you pause, and the keyboard never opens. It uses the browser's speech recognition, so it needs HTTPS (or localhost), and the button is hidden where that isn't supported. The mic switches itself off when you get the word or the turn ends.
 - **Small screens**: while the on-screen keyboard is open, the room shrinks to the picture, the word, the clock and the guess box so they all stay visible.
 - **Sound effects** are synthesized in the browser (no audio files). 🔊 in the header mutes them, and the choice is remembered.
@@ -53,6 +54,6 @@ Worker config lives in `cloudflare.config.ts` (the new `cf` config format; there
 | `src/lib/voice.svelte.ts` | Speech recognition for spoken guesses |
 | `src/lib/viewport.svelte.ts` | Tracks the visible area and the on-screen keyboard |
 | `src/lib/draw.ts` | Canvas rendering, flood fill, replay |
-| `src/components/` | Home, Room, GuessBar, Canvas, Toolbar, Players, StageOverlay, Chaos (cursors, floating guesses, banners) |
+| `src/components/` | Home, KidToggle, Room, GuessBar, Canvas, Toolbar, Players, StageOverlay, Chaos (cursors, floating guesses, banners) |
 
 Game state is kept in memory in the Durable Object while anyone is connected. When the last player leaves, the room resets.

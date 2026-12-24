@@ -1,10 +1,21 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import KidToggle from './KidToggle.svelte';
 
-  let { code, name, onenter }: { code: string | null; name: string; onenter: (code: string, name: string) => void } =
-    $props();
+  let {
+    code,
+    name,
+    kid,
+    onenter,
+  }: {
+    code: string | null;
+    name: string;
+    kid: boolean;
+    onenter: (code: string, name: string, kid: boolean) => void;
+  } = $props();
 
   let nameInput = $state(untrack(() => name));
+  let kidMode = $state(untrack(() => kid));
   let codeInput = $state(untrack(() => code ?? ''));
 
   const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -16,16 +27,16 @@
 
   function createRoom() {
     if (!cleanName) return;
-    onenter(newCode(), cleanName);
+    onenter(newCode(), cleanName, kidMode);
   }
 
   function join(e: Event) {
     e.preventDefault();
     if (!cleanName) return;
     if (code) {
-      onenter(code, cleanName);
+      onenter(code, cleanName, kidMode);
     } else if (cleanCode.length >= 3) {
-      onenter(cleanCode, cleanName);
+      onenter(cleanCode, cleanName, kidMode);
     }
   }
 </script>
@@ -60,6 +71,8 @@
         }}
       />
     </label>
+
+    <KidToggle on={kidMode} ontoggle={() => (kidMode = !kidMode)} />
 
     {#if code}
       <p class="joining">Joining room <b class="pixel">{code}</b></p>

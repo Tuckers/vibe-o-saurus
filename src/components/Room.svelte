@@ -16,10 +16,10 @@
   import StageOverlay from './StageOverlay.svelte';
   import Toolbar from './Toolbar.svelte';
 
-  let { code, name, onleave }: { code: string; name: string; onleave: () => void } = $props();
+  let { code, name, kid, onleave }: { code: string; name: string; kid: boolean; onleave: () => void } = $props();
 
   // Room is re-created via {#key code} when the code changes.
-  const game = untrack(() => new Game(code, name));
+  const game = untrack(() => new Game(code, name, kid));
   // Dev-only debug handle (stripped from production builds).
   if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game;
 
@@ -110,7 +110,9 @@
   );
 
   onMount(() => {
-    const measure = () => (stageRect = stageEl.getBoundingClientRect());
+    const measure = () => {
+      if (stageEl) stageRect = stageEl.getBoundingClientRect(); // gone if we left mid-frame
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(stageEl);

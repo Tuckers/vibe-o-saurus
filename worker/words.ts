@@ -126,6 +126,18 @@ cold feet, butterflies in stomach, piece of cake, raining cats and dogs, elephan
 spill the beans, break the ice, under the weather, cloud nine, top dog, hit the road, bite the bullet
 `;
 
+// Kid mode: short words that are also easy to draw and to spell. All of them are in the main list too.
+const RAW_KID = `
+pizza, taco, donut, egg, pie, soup, toast, lemon, pear, peas, cat, dog, fish, bird, horse, cow, pig, sheep,
+duck, owl, lion, tiger, zebra, panda, snake, frog, shark, whale, crab, snail, bee, ant, bat, mouse, fox, worm,
+robot, alien, ghost, witch, clown, king, queen, elf, fairy, mummy, house, tent, barn, cave, cloud, sun, moon,
+star, beach, river, ocean, car, bus, train, sled, wagon, taxi, tank, raft, drum, piano, bell, harp, clock, key, lock,
+book, map, crown, ring, hat, sock, shoe, boot, glove, scarf, tie, dress, belt, cape, bed, couch, chair, table, lamp,
+door, fence, sink, rug, fan, heart, skull, bone, brain, eye, nose, mouth, ear, tooth, hand, foot, arm, leaf, rose,
+grass, seed, sword, bomb, broom, bow, arrow, kite, dice, doll, lego, gift, yo yo, fork, spoon, knife, axe, rope,
+net, mop, nail, farm, zoo, park, angel, beard, wig, camel, deer, goat, seal, swan, wolf, llama, bagel, onion, peach
+`;
+
 export const WORD_POOL: string[] = [
   ...new Set(
     RAW.split(',')
@@ -134,14 +146,16 @@ export const WORD_POOL: string[] = [
   ),
 ];
 
+export const KID_POOL: string[] = RAW_KID.split(',').map((w) => w.trim());
+
 export const KNOWN_WORDS = new Set(WORD_POOL.map(normalize));
 
-/** Pick `n` distinct words, skipping `exclude`. Once nearly everything's been seen, the memory resets. */
-export function pickWords(n: number, exclude: Set<string>): string[] {
-  let pool = WORD_POOL.filter((w) => !exclude.has(w));
+/** Pick `n` distinct words from `words`, skipping `exclude`. Once nearly all of them have been seen, they're forgotten. */
+export function pickWords(n: number, exclude: Set<string>, words = WORD_POOL): string[] {
+  let pool = words.filter((w) => !exclude.has(w));
   if (pool.length < n * 4) {
-    exclude.clear();
-    pool = WORD_POOL;
+    for (const w of words) exclude.delete(w);
+    pool = words;
   }
   const src = pool;
   const out: string[] = [];
