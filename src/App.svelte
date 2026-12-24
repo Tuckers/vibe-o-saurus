@@ -3,6 +3,7 @@
   import BumperPreview from './components/BumperPreview.svelte';
   import Home from './components/Home.svelte';
   import Room from './components/Room.svelte';
+  import { sfx } from './lib/sfx.svelte';
 
   const codeFromPath = () => {
     const m = location.pathname.match(/^\/([A-Za-z0-9]{3,12})\/?$/);
@@ -15,6 +16,9 @@
   const previewBumper = import.meta.env.DEV
     ? (new URLSearchParams(location.search).get('bumper') as InterludeKind | 'winner' | null)
     : null;
+
+  // Browsers only allow audio after a tap or key press.
+  $effect(() => sfx.unlockOnGesture());
 
   $effect(() => {
     const onPop = () => {

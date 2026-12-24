@@ -1,5 +1,6 @@
 import type { ClientMsg, DrawOp, RoomState, ServerMsg } from '../../shared/protocol';
 import { hits, POWERS, type PowerKind } from '../../shared/powerups';
+import { sfx } from './sfx.svelte';
 
 export interface Cursor {
   id: string;
@@ -198,8 +199,10 @@ export class Game {
 
   private setState(s: RoomState) {
     this.clockOffset = s.now - Date.now();
-    const prevMask = this.state?.mask;
+    const prev = this.state;
+    const prevMask = prev?.mask;
     this.state = s;
+    if (prev) this.playTransition(prev, s);
     if (s.phase === 'drawing' && prevMask && s.mask && prevMask.length === s.mask.length) {
       const fresh = [...s.mask].flatMap((ch, i) => (prevMask[i] === '_' && ch !== '_' ? [i] : []));
       if (fresh.length) this.onHint(fresh, s.mask);
@@ -213,6 +216,18 @@ export class Game {
     for (const id of Object.keys(this.cursors)) {
       if (!s.players.some((p) => p.id === id && p.connected)) delete this.cursors[id];
     }
+  }
+
+  private playTransition(prev: RoomState, s: RoomState) {
+    if (s.phase === prev.phase) {
+      if (s.phase === 'lobby' && s.players.length > prev.players.length) sfx.play('join');
+      return;
+    }
+    if (s.phase === 'interlude') sfx.play('whoosh');
+    else if (s.phase === 'choosing' && s.drawerId === this.you) sfx.play('yourTurn');
+    else if (s.phase === 'drawing') sfx.play('go');
+    else if (s.phase === 'reveal') sfx.play(Object.keys(s.turnPoints).length ? 'reveal' : 'sad');
+    else if (s.phase === 'gameover') sfx.play('winner');
   }
 
   private emit(msg: ServerMsg) {
@@ -268,6 +283,7 @@ export class Game {
         delete this.cursors[msg.id];
         break;
       case 'wrong': {
+        sfx.play('wrong');
         const p = this.player(msg.id);
         const key = ++seq;
         const size = Math.max(2.4, 7 - msg.text.length * 0.2) * (0.8 + Math.random() * 0.5);
@@ -299,6 +315,7 @@ export class Game {
         const p = this.player(msg.id);
         const key = ++seq;
         const isMe = msg.id === this.you;
+        sfx.play(isMe ? 'correct' : 'otherCorrect');
         this.banners = [
           ...this.banners,
           {
@@ -324,6 +341,7 @@ export class Game {
         const victim =
           def.scope === 'self' ? 'themself' : msg.target === null ? 'EVERYONE' : (this.player(msg.target)?.name ?? '???');
         this.announce(msg.kind, `${def.name.toUpperCase()}!`, `${mine ? 'You' : by} → ${msg.target === this.you ? 'YOU' : victim}`, onMe || mine);
+        sfx.play(onMe ? 'hit' : 'power');
         if (onMe) this.shakeKey++;
         break;
       }
@@ -331,6 +349,7 @@ export class Game {
         const def = POWERS[msg.kind];
         const who = this.player(msg.to)?.name ?? '???';
         if (msg.to === this.you) {
+          sfx.play('gift');
           this.announce(msg.kind, msg.reason === 'pity' ? 'PITY CRATE!' : 'PURCHASED!', `You got ${def.icon} ${def.name}`, true);
           if (msg.reason === 'pity') this.confetti(def.color, 40);
         } else {
@@ -346,6 +365,7 @@ export class Game {
         break;
       }
       case 'close':
+        sfx.play('close');
         this.toast = { key: ++seq, text: `"${msg.text}" is SO close!` };
         break;
       case 'booted':
@@ -353,10 +373,14 @@ export class Game {
         this.booted = true;
         break;
       case 'error':
-        this.error = msg.message;
-        setTimeout(() => (this.error = null), 3000);
+        this.showError(msg.message);
         break;
     }
+  }
+
+  showError(message: string) {
+    this.error = message;
+    setTimeout(() => (this.error = null), 3000);
   }
 
   // --- power-ups ---
@@ -394,6 +418,7 @@ export class Game {
   }
 
   emojiBurst(e: string, x: number, y: number, by: string) {
+    sfx.play('pop');
     const style = EMOJI_STYLES[(x * 7 + y * 13) % EMOJI_STYLES.length];
     const p = this.player(by);
     let parts: Burst['parts'];
@@ -470,6 +495,7 @@ export class Game {
 
   /** Big HINT! slam in the middle of the screen; removed once its animation is done. */
   private flashHint(letter: string, secret: boolean) {
+    sfx.play('hint');
     const key = ++seq;
     this.hintFlash = { key, letter, secret };
     setTimeout(() => {
