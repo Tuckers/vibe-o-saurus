@@ -83,8 +83,9 @@
   .overlay {
     position: absolute;
     inset: 0;
+    overflow: auto;
     display: grid;
-    place-content: center;
+    place-content: safe center;
     justify-items: center;
     gap: 0.9rem;
     padding: 1.5rem;

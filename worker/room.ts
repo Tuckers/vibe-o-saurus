@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { IDLE_MS, INTERLUDE_MS, MAX_PLAYERS, type ClientMsg, type DrawOp, type InterludeKind, type Phase, type PlayerInfo, type RoomState, type ServerMsg, type Settings, type RoundRecap, type Award } from '../shared/protocol';
+import { CHOOSE_MS, IDLE_MS, INTERLUDE_MS, MAX_PLAYERS, type ClientMsg, type DrawOp, type InterludeKind, type Phase, type PlayerInfo, type RoomState, type ServerMsg, type Settings, type RoundRecap, type Award } from '../shared/protocol';
 import { judgeGuess } from '../shared/fuzzy';
 import { KNOWN_WORDS, pickWords } from './words';
 import { EMOJIS } from '../shared/emoji';
@@ -12,7 +12,6 @@ const PLAYER_COLORS = [
   '#5f6b1e', '#9cc9ff', '#6b1230', '#ffb38a', '#4a3aa8', '#d4f25a', '#4d5a66', '#d98cf0',
   '#1b5e3a', '#d6a419', '#e07a7a', '#3f8f9e',
 ];
-const CHOOSE_MS = 15_000;
 const REVEAL_MS = 5_000;
 const IDLE_CHECK_MS = 2_000;
 

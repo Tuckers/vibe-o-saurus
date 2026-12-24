@@ -7,6 +7,8 @@ export const CANVAS_H = 600;
 export const MAX_PLAYERS = 32;
 /** No input for this long marks a player idle, which means they can be booted. */
 export const IDLE_MS = 60_000;
+/** How long the drawer has to pick a word before one is picked for them. */
+export const CHOOSE_MS = 30_000;
 
 export type Phase = 'lobby' | 'interlude' | 'choosing' | 'drawing' | 'reveal' | 'gameover';
 

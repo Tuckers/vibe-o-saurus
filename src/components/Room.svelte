@@ -1,15 +1,17 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { CANVAS_H, CANVAS_W, IDLE_MS } from '../../shared/protocol';
+  import { CANVAS_H, CANVAS_W, CHOOSE_MS, IDLE_MS } from '../../shared/protocol';
   import type { Tool } from '../lib/draw';
   import { Game } from '../lib/game.svelte';
+  import { sfx } from '../lib/sfx.svelte';
+  import { Viewport } from '../lib/viewport.svelte';
   import Canvas from './Canvas.svelte';
   import Bumper from './Bumper.svelte';
   import Winner from './Winner.svelte';
   import Chaos from './Chaos.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
+  import GuessBar from './GuessBar.svelte';
   import PowerBar from './PowerBar.svelte';
-  import { autocorrect } from '../lib/autocorrect';
   import Players from './Players.svelte';
   import StageOverlay from './StageOverlay.svelte';
   import Toolbar from './Toolbar.svelte';
@@ -24,7 +26,6 @@
   let tool = $state<Tool>('brush');
   let color = $state('#111111');
   let size = $state(10);
-  let guess = $state('');
   let stageEl: HTMLDivElement;
   let roomEl: HTMLDivElement;
   let stageRect = $state<DOMRect | null>(null);
@@ -47,7 +48,6 @@
   );
   let fogX = $state(50);
   let fogY = $state(50);
-  const acState = { safe: false };
 
   $effect(() => {
     document.body.classList.toggle('fx-disco', fx.has('disco'));
@@ -57,12 +57,24 @@
   const iGuessed = $derived(!!game.me?.guessed);
 
   // Clock escalation: 0 = plenty of time, 1 = out of time.
-  const totalSecs = $derived(s?.phase === 'drawing' ? s.settings.drawTime : 15);
+  const totalSecs = $derived(s?.phase === 'drawing' ? s.settings.drawTime : CHOOSE_MS / 1000);
   const urgency = $derived(secondsLeft === null ? 0 : Math.min(1, Math.max(0, 1 - secondsLeft / totalSecs)));
   const urgent = $derived(drawing && secondsLeft !== null && secondsLeft <= 10);
   const clockColor = $derived(
     urgent ? 'var(--pink)' : urgency > 0.75 ? 'var(--orange)' : urgency > 0.5 ? 'var(--yellow)' : 'var(--green)',
   );
+
+  // Tick down the last seconds (the drawer also hears it while picking a word).
+  $effect(() => {
+    if (secondsLeft === null || secondsLeft < 1) return;
+    const ticking = drawing ? secondsLeft <= 10 : s?.phase === 'choosing' && game.isDrawer && secondsLeft <= 5;
+    if (ticking) sfx.play(secondsLeft <= 3 ? 'tock' : 'tick');
+  });
+
+  // Short, wide screens (a phone on its side, or a tablet on its side with the keyboard open)
+  // put the picture next to everything else instead of above it.
+  const view = new Viewport();
+  const sideways = $derived(view.height < 500 && view.width > view.height * 1.3);
 
   // Screen shake on correct guesses and hint reveals.
   $effect(() => {
@@ -103,6 +115,7 @@
     const ro = new ResizeObserver(measure);
     ro.observe(stageEl);
     window.addEventListener('resize', measure);
+    const untrackView = view.track(() => requestAnimationFrame(measure));
 
     // Broadcast our cursor ~20x/sec, relative to the stage so it lines up on every screen size.
     let last = 0;
@@ -141,6 +154,7 @@
 
     return () => {
       ro.disconnect();
+      untrackView();
       window.removeEventListener('resize', measure);
       window.removeEventListener('pointermove', onMove);
       for (const ev of inputs) window.removeEventListener(ev, onInput);
@@ -148,17 +162,17 @@
       game.destroy();
     };
   });
-
-  function submit(e: Event) {
-    e.preventDefault();
-    const text = guess.trim();
-    if (!text) return;
-    game.send({ t: 'guess', text });
-    guess = '';
-  }
 </script>
 
-<div class="room" class:fx-chaos={fx.has('chaos')} bind:this={roomEl}>
+<div
+  class="room"
+  class:fx-chaos={fx.has('chaos')}
+  class:keyboard={view.keyboard}
+  class:sideways
+  style:--view-top="{view.top}px"
+  style:--view-h="{view.height}px"
+  bind:this={roomEl}
+>
   <header>
     <button class="logo display" onclick={onleave} title="Leave room">
       <span>VIBE-O</span><span class="riot">SAURUS</span>
@@ -209,6 +223,10 @@
         {#key secondsLeft}<span class="digits">{secondsLeft}</span>{/key}
       </div>
     {/if}
+
+    <button class="key sound" onclick={() => sfx.toggle()} aria-pressed={sfx.muted} aria-label={sfx.muted ? 'Turn sound on' : 'Mute sound'}>
+      {sfx.muted ? '🔇' : '🔊'}
+    </button>
   </header>
 
   <aside>
@@ -246,24 +264,7 @@
       {#if showTools}
         <Toolbar bind:tool bind:color bind:size onundo={() => game.send({ t: 'undo' })} onclear={() => game.localClear()} />
       {:else}
-        <form class="guess" onsubmit={submit}>
-          <input
-            class="field"
-            value={guess}
-            oninput={(e) => {
-              const el = e.currentTarget;
-              const next = fx.has('autocorrect') ? autocorrect(guess, el.value, acState) : el.value;
-              guess = next;
-              if (el.value !== next) el.value = next;
-            }}
-            disabled={frozen}
-            class:ac={fx.has('autocorrect')}
-            maxlength="40"
-            autocomplete="off"
-            placeholder={iGuessed ? 'Heckle the others…' : drawing ? 'Type your guess & smash enter' : 'Say something chaotic…'}
-          />
-          <button class="key pink">Send</button>
-        </form>
+        <GuessBar {game} {frozen} scrambled={fx.has('autocorrect')} onactive={() => (lastInput = Date.now())} />
       {/if}
       <EmojiPicker {game} />
     </div>
@@ -420,6 +421,11 @@
     transition: font-size 400ms, color 300ms, box-shadow 300ms;
     z-index: 60;
   }
+  .sound {
+    flex: none;
+    font-size: 1.3rem;
+    padding: 0.4em 0.55em;
+  }
   .timer .icon {
     font-size: 0.55em;
   }
@@ -538,11 +544,6 @@
   @keyframes ice-in {
     from { transform: scale(1.4); opacity: 0; }
   }
-  .guess .field.ac {
-    background: #e6fbff;
-    font-family: 'Comic Sans MS', 'Comic Neue', var(--body);
-  }
-
   /* Chaos power-up: the UI wanders off and distorts. */
   .room.fx-chaos aside {
     animation: drift-a 2.9s ease-in-out infinite alternate;
@@ -637,7 +638,7 @@
   }
   .stage {
     position: relative;
-    width: min(100%, calc((100vh - 260px) * 4 / 3));
+    width: min(100%, calc((100dvh - 260px) * 4 / 3));
     aspect-ratio: 4 / 3;
     padding: 0;
     border-width: 4px;
@@ -645,7 +646,7 @@
     background: var(--paper);
   }
   .controls {
-    width: min(100%, calc((100vh - 260px) * 4 / 3));
+    width: min(100%, calc((100dvh - 260px) * 4 / 3));
     min-width: min(100%, 620px);
   }
   .controls {
@@ -656,16 +657,6 @@
   .controls > :global(:first-child) {
     flex: 1;
     min-width: 0;
-  }
-  .guess {
-    display: flex;
-    gap: 0.7rem;
-  }
-  .guess .field {
-    font-size: 1.3rem;
-  }
-  .guess .key {
-    font-size: 1.1rem;
   }
   .err {
     position: fixed;
@@ -715,6 +706,15 @@
       grid-template-rows: auto auto 1fr;
       overflow-y: auto;
     }
+    header {
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem 0.75rem;
+    }
+    .word {
+      order: 1;
+      flex-basis: 100%;
+    }
     .logo {
       width: auto;
     }
@@ -726,5 +726,133 @@
       width: 100%;
       min-width: 0;
     }
+  }
+  @media (max-width: 500px) {
+    .room {
+      padding: 0.6rem;
+      gap: 0.7rem;
+    }
+    .logo {
+      font-size: 1rem;
+    }
+    .logo .riot {
+      font-size: 1.3rem;
+    }
+    .timer {
+      font-size: calc(1.6rem + 0.6rem * var(--u));
+      min-width: 0;
+    }
+    .round {
+      padding: 0.2rem 0.5rem;
+    }
+    .round b {
+      font-size: 0.95rem;
+    }
+    .sound {
+      font-size: 1rem;
+    }
+    .cap {
+      width: 26px;
+      height: 32px;
+      font-size: 1rem;
+    }
+  }
+
+  /* Keyboard open: only the picture, the word, the clock and the guess box, all above the keys. */
+  .room.keyboard {
+    position: fixed;
+    top: var(--view-top);
+    left: 0;
+    right: 0;
+    height: var(--view-h);
+    padding: 0.5rem;
+    gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    overflow: hidden;
+  }
+  .room.keyboard aside,
+  .room.keyboard .logo,
+  .room.keyboard .round,
+  .room.keyboard .sound {
+    display: none;
+  }
+  .room.keyboard header {
+    min-height: auto;
+    flex-wrap: nowrap;
+  }
+  .room.keyboard .word {
+    order: 0;
+    flex-basis: 0;
+  }
+  .room.keyboard .timer {
+    font-size: 1.6rem;
+    min-width: 0;
+  }
+  .room.keyboard .center {
+    gap: 0.9rem;
+  }
+  .room.keyboard .stage {
+    width: min(100%, calc((var(--view-h) - 172px) * 4 / 3));
+  }
+  .room.keyboard .controls {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* Picture on the left at full height, everything else on the right. */
+  .room.sideways {
+    padding: 0.5rem;
+    gap: 0.5rem 1rem;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .room.sideways .center {
+    display: contents;
+  }
+  .room.sideways .stage {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    width: min(56vw, calc((var(--view-h) - 24px) * 4 / 3));
+    align-self: start;
+  }
+  .room.sideways header {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: auto;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.4rem;
+  }
+  .room.sideways .word {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .room.sideways .cap {
+    width: 24px;
+    height: 29px;
+    font-size: 0.95rem;
+    border-width: 2px;
+    border-radius: 6px;
+    box-shadow: 0 3px 0 var(--ink);
+  }
+  .room.sideways .logo,
+  .room.sideways .round {
+    display: none;
+  }
+  .room.sideways .timer {
+    font-size: 1.5rem;
+    min-width: 0;
+  }
+  .room.sideways .controls {
+    grid-column: 2;
+    grid-row: 2;
+    width: 100%;
+    min-width: 0;
+  }
+  .room.sideways aside {
+    grid-column: 2;
+    grid-row: 3;
+    order: 0;
   }
 </style>
